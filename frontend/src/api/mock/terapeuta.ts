@@ -313,6 +313,8 @@ function lineaDeTiempo(ninoId: string, db: MockDb = leer()): ItemRegistro[] {
     .filter((r) => r.ninoId === ninoId)
     .map((r) => {
       const autor = nombre(r.autorId)
+      // El nombre puede terminar en punto ("Prof. Rodrigo A."): no se agrega otro.
+      const firmar = (texto: string) => (autor.endsWith('.') ? `${texto} ${autor}` : `${texto} ${autor}.`)
       if (r.tipo === 'sesion')
         return {
           id: r.id,
@@ -320,10 +322,10 @@ function lineaDeTiempo(ninoId: string, db: MockDb = leer()): ItemRegistro[] {
           fecha: r.fecha,
           etiqueta: `Sesión ${r.disciplina ? corta(r.disciplina) : ''}`.trim(),
           titulo: r.titulo,
-          detalle: `${primeraOracion(r.detalle)} ${autor}.`.replace('..', '.'),
+          detalle: firmar(primeraOracion(r.detalle)),
         }
       if (r.tipo === 'observacion_escolar')
-        return { id: r.id, tipo: 'escuela', fecha: r.fecha, etiqueta: 'Escuela', titulo: r.titulo, detalle: `${r.detalle} ${autor}.` }
+        return { id: r.id, tipo: 'escuela', fecha: r.fecha, etiqueta: 'Escuela', titulo: r.titulo, detalle: firmar(r.detalle) }
       return {
         id: r.id,
         tipo: 'salud',
@@ -331,8 +333,8 @@ function lineaDeTiempo(ninoId: string, db: MockDb = leer()): ItemRegistro[] {
         etiqueta: 'Salud',
         titulo: r.titulo,
         detalle: r.visibleFamilia
-          ? `${r.detalle} ${autor}.`
-          : `Visible solo para el equipo hasta su revisión. ${autor}.`,
+          ? firmar(r.detalle)
+          : firmar('Visible solo para el equipo hasta su revisión.'),
       }
     })
   return [...hogar, ...equipo].sort((a, b) => b.fecha.localeCompare(a.fecha))

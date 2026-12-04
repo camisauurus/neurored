@@ -38,7 +38,9 @@ describe('servicios de la terapeuta (datos ficticios)', () => {
     expect(despues.contadores.registros).toBe(antes + 1)
     expect(despues.desdeHogarYEscuela[0].titulo).toBe('Marcela registró: Funcionó')
 
-    await esperar(terapeuta.registros('n1'))
+    const items = JSON.stringify(await esperar(terapeuta.registros('n1')))
+    expect(items).toContain('Prof. Rodrigo A.')
+    expect(items).not.toContain('..')
     const vistos = await esperar(terapeuta.pendientes())
     expect(vistos.desdeHogarYEscuela.some((i) => i.ninoId === 'n1')).toBe(false)
   })
