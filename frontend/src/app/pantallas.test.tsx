@@ -1,0 +1,100 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import axe from 'axe-core'
+import { createMemoryRouter, RouterProvider } from 'react-router'
+import { INACTIVIDAD_MS } from '@/features/auth/AuthProvider'
+import { propuestaSchema, sesionSchema } from '@/features/terapeuta/esquemas'
+import { rutas } from './router'
+
+/** Monta la app completa (rutas reales y datos ficticios) en un router en memoria. */
+function montar(ruta: string, usuarioId?: string) {
+  if (usuarioId) sessionStorage.setItem('neurored:sesion', JSON.stringify({ usuarioId, verificado: true }))
+  const router = createMemoryRouter(rutas, { initialEntries: [ruta] })
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const vista = render(
+    <QueryClientProvider client={qc}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+  return { router, ...vista }
+}
+
+/** Reglas WCAG 2.0–2.2 A/AA. El contraste se revisa en el navegador: jsdom no calcula colores. */
+async function violaciones(nodo: Element) {
+  const r = await axe.run(nodo, {
+    runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
+    rules: { 'color-contrast': { enabled: false } },
+  })
+  return r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
+}
+
+const PANELES = [
+  { perfil: 'cuidadora', usuario: 'u-cuidadora-marcela', ruta: '/familia', titulo: /^Hola, / },
+  { perfil: 'terapeuta', usuario: 'u-terapeuta-daniela', ruta: '/terapeuta', titulo: 'Pendientes' },
+  { perfil: 'docente', usuario: 'u-docente-rodrigo', ruta: '/docente', titulo: 'Mis estudiantes' },
+  { perfil: 'salud', usuario: 'u-salud-soto', ruta: '/salud', titulo: 'Mis pacientes' },
+  { perfil: 'administración', usuario: 'u-admin-fundacion', ruta: '/admin', titulo: 'Impacto' },
+] as const
+
+describe('pantallas principales por perfil (datos ficticios)', () => {
+  it.each(PANELES)('$perfil: abre su panel, sin errores de accesibilidad y con salto al contenido', async ({ usuario, ruta, titulo }) => {
+    const { container, router } = montar(ruta, usuario)
+    expect(await screen.findByRole('heading', { level: 1, name: titulo }, { timeout: 3000 })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe(ruta)
+
+    const salto = screen.getByRole('link', { name: 'Saltar al contenido' })
+    expect(salto).toHaveAttribute('href', '#contenido')
+    expect(container.querySelector('main#contenido')).not.toBeNull()
+
+    expect(await violaciones(container)).toEqual([])
+  })
+
+  it('el inicio de sesión no tiene errores de accesibilidad', async () => {
+    const { container } = montar('/ingresar')
+    expect(await screen.findByRole('button', { name: /ingresar/i })).toBeInTheDocument()
+    expect(await violaciones(container)).toEqual([])
+  })
+
+  it('un perfil que entra a la ruta de otro llega a "sin permiso" (G02)', async () => {
+    const { router } = montar('/admin', 'u-docente-rodrigo')
+    await screen.findAllByRole('heading', { level: 1 })
+    expect(router.state.location.pathname).toBe('/sin-permiso')
+  })
+})
+
+describe('cierre de sesión por inactividad (RNF02)', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true }))
+  afterEach(() => vi.useRealTimers())
+
+  it('tras 15 minutos sin actividad cierra la sesión; cualquier tecla reinicia el contador', async () => {
+    const { router } = montar('/terapeuta', 'u-terapeuta-daniela')
+    await screen.findByRole('heading', { level: 1, name: 'Pendientes' }, { timeout: 3000 })
+
+    act(() => vi.advanceTimersByTime(INACTIVIDAD_MS - 60_000))
+    fireEvent.keyDown(window, { key: 'Tab' })
+    act(() => vi.advanceTimersByTime(2 * 60_000))
+    expect(router.state.location.pathname).toBe('/terapeuta')
+
+    await act(async () => vi.advanceTimersByTime(INACTIVIDAD_MS))
+    expect(router.state.location.pathname).toBe('/sesion-cerrada')
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(/sesión/i)
+    expect(sessionStorage.getItem('neurored:sesion')).toBeNull()
+  })
+})
+
+describe('formularios del terapeuta (Zod)', () => {
+  const sesion = { fecha: '2026-12-03', disciplina: 'terapia_ocupacional', respuesta: '  Respondió bien  ' }
+
+  it('registrar sesión exige fecha, disciplina y respuesta, y limpia los espacios', () => {
+    expect(sesionSchema.parse(sesion)).toMatchObject({ respuesta: 'Respondió bien' })
+    expect(sesionSchema.safeParse({ ...sesion, respuesta: '   ' }).success).toBe(false)
+    expect(sesionSchema.safeParse({ ...sesion, disciplina: 'kinesiologia' }).success).toBe(false)
+    expect(sesionSchema.safeParse({ ...sesion, fecha: '03/12/2026' }).success).toBe(false)
+  })
+
+  it('pedir propuesta exige una pregunta y al menos una fuente', () => {
+    expect(propuestaSchema.safeParse({ pregunta: 'Atención en la mesa', fuentes: ['sesion', 'hogar'] }).success).toBe(true)
+    expect(propuestaSchema.safeParse({ pregunta: 'Atención en la mesa', fuentes: [] }).success).toBe(false)
+    expect(propuestaSchema.safeParse({ pregunta: 'Atención', fuentes: ['diagnostico'] }).success).toBe(false)
+  })
+})

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="19" height="19.5" viewBox="-0.5 -0.5 19 19.5" fill="none">
+  <!-- Logo NeuroRed en blanco (panel de A01), reconstruido con los vectores del Figma (nodos 4:3097–4:3104) -->
+  <g transform="translate(2.75 2.35)"><path d="M0.0493538 1.73354L12.4494 0.493538" stroke-width="0.992" stroke="white" stroke-opacity="0.35"/></g>
+  <g transform="translate(2.06 3.36)"><path d="M6.94411 4.46411L0.744112 0.744112" stroke-width="1.488" stroke-linecap="round" stroke="white"/></g>
+  <g transform="translate(8.28 2.11)"><path d="M0.744027 5.70403L6.94403 0.744027" stroke-width="1.488" stroke-linecap="round" stroke="white"/></g>
+  <g transform="translate(8.28 7.04)"><path d="M0.744 0.744V8.804" stroke-width="1.488" stroke-linecap="round" stroke="white"/></g>
+  <g transform="translate(0 1.23)"><path d="M2.852 5.704C4.42712 5.704 5.704 4.42711 5.704 2.852C5.704 1.27688 4.42712 0 2.852 0C1.27688 0 0 1.27688 0 2.852C0 4.42711 1.27688 5.704 2.852 5.704Z" fill="white"/></g>
+  <g transform="translate(12.36 0)"><path d="M2.852 5.704C4.42711 5.704 5.704 4.42712 5.704 2.852C5.704 1.27689 4.42711 0 2.852 0C1.27688 0 0 1.27689 0 2.852C0 4.42712 1.27688 5.704 2.852 5.704Z" fill="white"/></g>
+  <g transform="translate(6.17 12.98)"><path d="M2.852 5.704C4.42712 5.704 5.704 4.42712 5.704 2.852C5.704 1.27689 4.42712 0 2.852 0C1.27688 0 0 1.27689 0 2.852C0 4.42712 1.27688 5.704 2.852 5.704Z" fill="white"/></g>
+  <g transform="translate(4.82 3.54)"><path d="M4.216 7.688C6.13353 7.688 7.688 6.13353 7.688 4.216C7.688 2.29847 6.13353 0.744 4.216 0.744C2.29847 0.744 0.744 2.29847 0.744 4.216C0.744 6.13353 2.29847 7.688 4.216 7.688Z" fill="white" stroke-width="1.488" stroke="white"/></g>
+</svg>
