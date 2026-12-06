@@ -10,6 +10,11 @@ export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
+  // La API de Node (backend/) se sirve en el mismo origen: así la cookie de renovación
+  // SameSite=Strict funciona sin CORS.
+  server: {
+    proxy: { '/api': 'http://127.0.0.1:3001' },
+  },
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],

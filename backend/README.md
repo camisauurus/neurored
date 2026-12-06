@@ -1,0 +1,91 @@
+# NeuroRed · Backend (API)
+
+API REST de NeuroRed en Node.js + TypeScript (monolito modular, Informe 2). Implementa el alcance del **Sprint 1**: ingreso seguro, perfiles por vínculo y consentimiento (HU09) y la prueba crítica **PS-01**.
+
+> Todos los datos son **ficticios**. No se usan datos reales de niños, niñas ni familias.
+
+## Tecnologías
+
+Fastify 5, Zod 4, PostgreSQL 17 (`pg`, consultas siempre parametrizadas), Argon2id, TOTP (`otpauth`), JWT (`jose`) y Vitest.
+
+## Puesta en marcha
+
+Requisitos: Node.js 22+ y PostgreSQL 15+ (pgvector es opcional por ahora; lo necesitan los agentes del Sprint 2).
+
+```bash
+cd backend
+npm ci
+cp .env.example .env        # completar DATABASE_URL, TEST_DATABASE_URL y JWT_SECRETO
+npm run db:migrate          # crea las tablas, la seguridad por filas y el rol neurored_app
+npm run db:seed             # carga los usuarios y casos ficticios del frontend
+npm run dev                 # http://127.0.0.1:3001
+```
+
+Crear las bases (una vez), con un usuario que pueda crear roles (la migración crea `neurored_app`):
+
+```sql
+CREATE DATABASE neurored;
+CREATE DATABASE neurored_test;
+```
+
+### Base local propia (opcional)
+
+Para no tocar otro PostgreSQL del equipo, se puede usar una instancia solo para NeuroRed en `backend/.pgdata` (no se versiona), escuchando únicamente en `localhost:5433`:
+
+```bash
+# una vez: crear la carpeta de datos con el usuario neurored y una clave propia
+"C:/Program Files/PostgreSQL/17/bin/initdb.exe" -D .pgdata -U neurored --auth=scram-sha-256 --pwprompt -E UTF8 --locale=C
+npm run db:local -- start      # encender (también: stop, status)
+```
+
+Luego crear las dos bases y apuntar `DATABASE_URL` y `TEST_DATABASE_URL` a `postgresql://neurored:<clave>@localhost:5433/...`. Después de reiniciar el equipo, encenderla otra vez con `npm run db:local -- start`.
+
+| Comando | Qué hace |
+|---|---|
+| `npm run dev` | API con recarga automática |
+| `npm test` | Pruebas unitarias (sin base de datos) |
+| `npm run test:int` | Pruebas de integración y PS-01 contra `TEST_DATABASE_URL` (la borra y recrea) |
+| `npm run typecheck` | Revisión de tipos |
+| `npm run db:migrate` / `db:seed` / `db:reset` | Migraciones, datos ficticios, reinicio completo |
+| `npm run db:local -- start\|stop\|status` | Base local propia en `localhost:5433` |
+
+## Usuarios de prueba
+
+Los mismos del frontend (`marcela@`, `daniela@`, `rodrigo@`, `soto@`, `admin@neurored.test`…), todos con la clave `neurored-demo-2026`. Terapeutas, salud y administración piden el segundo paso: el código TOTP del secreto de demostración que imprime `npm run db:seed` (agregarlo a una app autenticadora) o el código de respaldo `NR-RESPALDO-01`, que sirve **una sola vez** por cuenta.
+
+## Rutas
+
+| Método y ruta | Quién | Qué hace |
+|---|---|---|
+| `POST /api/auth/ingresar` | Todos | Correo y clave. Si el rol pide 2 pasos, deja la cookie `nr_2pasos` (5 min) y responde `requiere2Pasos: true` |
+| `POST /api/auth/verificar` | Todos | Código TOTP o de respaldo. Entrega el token de acceso |
+| `POST /api/auth/renovar` | Todos | Rota la cookie de renovación y entrega un token de acceso nuevo |
+| `POST /api/auth/salir` | Todos | Revoca la sesión |
+| `GET /api/yo` | Con sesión | Usuario actual (misma forma que `Usuario` del frontend) |
+| `GET /api/familia/permisos` | Representante legal | Permisos de escuela y salud de su hijo o hija (B20) |
+| `POST /api/familia/permisos/:id/revocar` | Representante legal | Revoca y avisa a la terapeuta (B22–B23) |
+| `POST /api/familia/permisos/:id/autorizar` | Representante legal | Vuelve a autorizar |
+
+Las respuestas de error tienen un código estable igual al del frontend (`frontend/src/api/errors.ts`) y un código de seguimiento: `{ "error": "sin_permiso", "seguimiento": "<uuid>" }`.
+
+## Seguridad implementada
+
+- **Denegar por defecto, en dos barreras.** El servicio revisa rol + vínculo vigente + consentimiento activo (`src/modulos/acceso/politica.ts`), y la base de datos aplica la misma regla con **Row Level Security** (`db/migraciones/002_seguridad_filas.sql`): cada transacción corre como `neurored_app` con `app.usuario_id`, así que aunque el backend tenga un error no se entregan filas ajenas. Administración nunca ve datos clínicos individuales.
+- **Identidad (NIST SP 800-63B).** Claves de 12 caracteres o más con Argon2id; 2 pasos obligatorio para terapeutas, salud y administración; bloqueo de 15 minutos tras 5 intentos fallidos (clave o código); mismo error si la cuenta no existe o está desactivada.
+- **Sesiones.** Token de acceso de 15 minutos (solo en memoria del frontend) y cookie de renovación `HttpOnly`, `SameSite=Strict`, `Secure` en producción, que rota en cada uso; reutilizar una vieja revoca toda la sesión. 15 minutos sin uso cierran la sesión. Una cuenta desactivada pierde el acceso de inmediato.
+- **Entradas.** Todo cuerpo y parámetro se valida con Zod; identificadores UUID; tope de 64 KB por petición.
+- **CSRF.** Toda petición que cambia algo debe venir del origen del frontend (`FRONTEND_ORIGEN`).
+- **Errores.** Mensajes genéricos con código de seguimiento; el log no guarda cabeceras de autorización ni cookies.
+- **Auditoría.** Cada ingreso, fallo, bloqueo, cambio de consentimiento y acceso denegado queda en `auditoria`, que es de solo inserción (un disparador rechaza UPDATE y DELETE incluso al dueño).
+- **Límite de peticiones** por IP: 120/min en general y 10/min en autenticación.
+
+## Conexión con el frontend
+
+El frontend llama a `/api/...` en el mismo origen: en desarrollo, el proxy de Vite reenvía `/api` a `http://127.0.0.1:3001`, así la cookie `SameSite=Strict` funciona sin CORS. Falta implementar `frontend/src/api/http/` con los mismos servicios que `src/api/mock/` (ver el README del frontend).
+
+## Pendiente (siguientes sprints)
+
+- Servicios de terapeuta, familia (tareas, informes), docente, salud y administración, con los mismos contratos que los mocks del frontend.
+- Servicio de agentes en Python (FastAPI) y la tabla `fragmento` con pgvector (`003_vectores.sql` se omite si la extensión no está instalada).
+- Alta de 2 pasos para cuentas nuevas (código QR) y recuperación de clave por correo.
+- Cifrado por campo (AES-256-GCM) de diagnósticos y medicación.
