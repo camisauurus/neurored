@@ -65,6 +65,17 @@ Los mismos del frontend (`marcela@`, `daniela@`, `rodrigo@`, `soto@`, `admin@neu
 | `GET /api/familia/permisos` | Representante legal | Permisos de escuela y salud de su hijo o hija (B20) |
 | `POST /api/familia/permisos/:id/revocar` | Representante legal | Revoca y avisa a la terapeuta (B22–B23) |
 | `POST /api/familia/permisos/:id/autorizar` | Representante legal | Vuelve a autorizar |
+| `GET /api/terapeuta/pendientes` | Terapeuta | Alertas, propuestas, traducciones y orientaciones por revisar; registros nuevos del hogar y la escuela (C01–C02) |
+| `GET /api/terapeuta/ninos` | Terapeuta | Niños y niñas con vínculo y consentimiento vigentes (C03) |
+| `GET /api/terapeuta/ninos/:id/ficha` · `/registros` · `/historial` · `/fuentes` | Terapeuta | Plan vivo, línea de tiempo (abrirla la marca como vista), historial de cambios y fuentes para el Analista (C04–C06, C09) |
+| `POST /api/terapeuta/ninos/:id/limite` | Terapeuta | Máximo semanal de tareas para la casa (1 a 3) |
+| `POST /api/terapeuta/ninos/:id/sesiones` | Terapeuta | Registra una sesión (C07–C08) |
+| `POST /api/terapeuta/ninos/:id/propuestas` | Terapeuta | El Agente Analista propone citando solo registros autorizados; queda pendiente (C10) |
+| `GET /api/terapeuta/propuestas/:id` · `POST …/aprobar` · `POST …/rechazar` | Terapeuta | Aprobar crea la traducción para la familia y, si hay docente con permiso, la orientación del aula (C11–C12) |
+| `GET /api/terapeuta/traducciones/:id` · `POST …/aprobar` · `…/editar` · `…/otra-version` | Terapeuta | Aprobar publica a la familia y crea la tarea para la casa (C13–C15) |
+| `GET /api/terapeuta/alertas` · `GET …/:id` · `POST …/:id/resolver` | Terapeuta | Alertas y conflictos del Orquestador: ajustar, publicar o marcar revisada (C17–C18) |
+
+Una decisión de la terapeuta es final: aprobar o rechazar dos veces responde `409 ya_decidida`, y la base lo impide también con un disparador (`004_terapeuta.sql`). El Agente Analista es un puerto (`src/modulos/agentes/analista.ts`); hoy responde una versión simulada sin modelo de lenguaje, que el servicio en Python reemplazará con la misma interfaz.
 
 Las respuestas de error tienen un código estable igual al del frontend (`frontend/src/api/errors.ts`) y un código de seguimiento: `{ "error": "sin_permiso", "seguimiento": "<uuid>" }`.
 
@@ -85,7 +96,7 @@ El frontend llama a `/api/...` en el mismo origen: en desarrollo, el proxy de Vi
 
 ## Pendiente (siguientes sprints)
 
-- Servicios de terapeuta, familia (tareas, informes), docente, salud y administración, con los mismos contratos que los mocks del frontend.
+- Servicios de familia (tareas, informes), docente (orientaciones del aula), salud y administración, y cuenta y notificaciones de la terapeuta, con los mismos contratos que los mocks del frontend.
 - Servicio de agentes en Python (FastAPI) y la tabla `fragmento` con pgvector (`003_vectores.sql` se omite si la extensión no está instalada).
 - Alta de 2 pasos para cuentas nuevas (código QR) y recuperación de clave por correo.
 - Cifrado por campo (AES-256-GCM) de diagnósticos y medicación.

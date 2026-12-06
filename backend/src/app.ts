@@ -11,6 +11,9 @@ import type { Actor } from './modulos/acceso/repositorio.ts'
 import { crearServicioAuth, SESION_MAX_HORAS, type SesionEmitida } from './modulos/auth/servicio.ts'
 import { DURACION_PRE_2_PASOS_S, verificarAcceso } from './modulos/auth/tokens.ts'
 import { crearServicioPermisos } from './modulos/familia/permisos.ts'
+import { analistaSimulado, type AgenteAnalista } from './modulos/agentes/analista.ts'
+import { DISCIPLINAS } from './modulos/terapeuta/dto.ts'
+import { crearServicioTerapeuta, MAX_PREGUNTA, MAX_RESPUESTA_SESION, MOTIVOS_RECHAZO, type MotivoRechazo } from './modulos/terapeuta/servicio.ts'
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -26,9 +29,33 @@ const credenciales = z.object({ email: z.string().trim().email().max(254), clave
 const codigo = z.object({ codigo: z.string().trim().min(6).max(32) })
 const idUuid = z.object({ id: z.string().uuid() })
 
+const fechaDia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+const textoFamilia = z.string().trim().min(1).max(1000)
+const cuerpoLimite = z.object({ limite: z.number().int().min(1).max(3) })
+const cuerpoSesion = z.object({
+  fecha: fechaDia,
+  disciplina: z.enum(Object.keys(DISCIPLINAS) as [string, ...string[]]),
+  objetivoId: z.string().uuid().optional(),
+  estrategiaId: z.string().uuid().optional(),
+  respuesta: z.string().trim().min(1).max(MAX_RESPUESTA_SESION),
+  recomendacionCasa: z.string().trim().max(MAX_RESPUESTA_SESION).optional(),
+})
+const cuerpoPropuesta = z.object({
+  pregunta: z.string().trim().min(1).max(MAX_PREGUNTA),
+  fuentes: z.array(z.enum(['sesion', 'hogar', 'escuela', 'salud'])).min(1).max(4),
+})
+const cuerpoRechazo = z.object({
+  motivo: z.enum(Object.keys(MOTIVOS_RECHAZO) as [MotivoRechazo, ...MotivoRechazo[]]),
+  comentario: z.string().trim().max(500).optional(),
+})
+const cuerpoTraduccion = z.object({ resumen: textoFamilia, loQueVimos: textoFamilia, loQueVamosAProbar: textoFamilia, comoAyudarEnCasa: textoFamilia })
+const cuerpoAlerta = z.object({ accion: z.enum(['ajustar', 'publicar', 'revisada']) })
+
 export interface OpcionesApp {
   /** Peticiones por minuto e IP a las rutas de autenticación (10 por omisión). */
   limiteAuthPorMinuto?: number
+  /** Agente Analista; por omisión, el simulado (sin modelo de lenguaje). */
+  analista?: AgenteAnalista
 }
 
 export function construirApp(
@@ -45,6 +72,7 @@ export function construirApp(
 
   const auth = crearServicioAuth(pool, config.JWT_SECRETO)
   const permisos = crearServicioPermisos(pool)
+  const terapeuta = crearServicioTerapeuta(pool, opciones.analista ?? analistaSimulado)
 
   void app.register(helmet, {
     contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
@@ -167,6 +195,48 @@ export function construirApp(
     privado.get('/api/familia/permisos', async (req) => permisos.listar(req.actor!))
     privado.post('/api/familia/permisos/:id/revocar', async (req) => permisos.revocar(req.actor!, idUuid.parse(req.params).id))
     privado.post('/api/familia/permisos/:id/autorizar', async (req) => permisos.autorizar(req.actor!, idUuid.parse(req.params).id))
+
+    // HU01–HU03 · Terapeuta: plan vivo, sesiones, propuestas del Analista, traducciones y alertas.
+    const T = '/api/terapeuta'
+    const id = (req: FastifyRequest) => idUuid.parse(req.params).id
+    privado.get(`${T}/pendientes`, async (req) => terapeuta.pendientes(req.actor!))
+    privado.get(`${T}/ninos`, async (req) => terapeuta.ninos(req.actor!))
+    privado.get(`${T}/ninos/:id/ficha`, async (req) => terapeuta.ficha(req.actor!, id(req)))
+    privado.get(`${T}/ninos/:id/registros`, async (req) => terapeuta.registros(req.actor!, id(req)))
+    privado.get(`${T}/ninos/:id/historial`, async (req) => terapeuta.historial(req.actor!, id(req)))
+    privado.get(`${T}/ninos/:id/fuentes`, async (req) => terapeuta.fuentesDisponibles(req.actor!, id(req)))
+    privado.post(`${T}/ninos/:id/limite`, async (req, reply) => {
+      await terapeuta.cambiarLimite(req.actor!, id(req), cuerpoLimite.parse(req.body).limite)
+      return reply.status(204).send()
+    })
+    privado.post(`${T}/ninos/:id/sesiones`, async (req, reply) =>
+      reply.status(201).send(await terapeuta.registrarSesion(req.actor!, id(req), cuerpoSesion.parse(req.body))),
+    )
+    privado.post(`${T}/ninos/:id/propuestas`, async (req, reply) =>
+      reply.status(201).send(await terapeuta.pedirPropuesta(req.actor!, id(req), cuerpoPropuesta.parse(req.body))),
+    )
+    privado.get(`${T}/propuestas/:id`, async (req) => terapeuta.propuesta(req.actor!, id(req)))
+    privado.post(`${T}/propuestas/:id/aprobar`, async (req) => terapeuta.aprobarPropuesta(req.actor!, id(req)))
+    privado.post(`${T}/propuestas/:id/rechazar`, async (req, reply) => {
+      await terapeuta.rechazarPropuesta(req.actor!, id(req), cuerpoRechazo.parse(req.body))
+      return reply.status(204).send()
+    })
+    privado.get(`${T}/traducciones/:id`, async (req) => terapeuta.traduccion(req.actor!, id(req)))
+    privado.post(`${T}/traducciones/:id/aprobar`, async (req) => terapeuta.aprobarTraduccion(req.actor!, id(req)))
+    privado.post(`${T}/traducciones/:id/editar`, async (req, reply) => {
+      await terapeuta.editarTraduccion(req.actor!, id(req), cuerpoTraduccion.parse(req.body))
+      return reply.status(204).send()
+    })
+    privado.post(`${T}/traducciones/:id/otra-version`, async (req, reply) => {
+      await terapeuta.otraVersionTraduccion(req.actor!, id(req))
+      return reply.status(204).send()
+    })
+    privado.get(`${T}/alertas`, async (req) => terapeuta.alertas(req.actor!))
+    privado.get(`${T}/alertas/:id`, async (req) => terapeuta.alerta(req.actor!, id(req)))
+    privado.post(`${T}/alertas/:id/resolver`, async (req, reply) => {
+      await terapeuta.resolverAlerta(req.actor!, id(req), cuerpoAlerta.parse(req.body).accion)
+      return reply.status(204).send()
+    })
   })
 
   return app

@@ -9,6 +9,7 @@ export type CodigoError =
   | 'sin_permiso'
   | 'no_encontrado'
   | 'datos_invalidos'
+  | 'ya_decidida'
   | 'sesion_expirada'
   | 'demasiadas_solicitudes'
   | 'desconocido'
@@ -20,6 +21,7 @@ const ESTADO_HTTP: Record<CodigoError, number> = {
   sin_permiso: 403,
   no_encontrado: 404,
   datos_invalidos: 400,
+  ya_decidida: 409,
   sesion_expirada: 401,
   demasiadas_solicitudes: 429,
   desconocido: 500,
