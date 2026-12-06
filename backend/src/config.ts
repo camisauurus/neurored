@@ -11,7 +11,15 @@ const esquema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
-})
+  // Servicio de agentes en Python. Sin URL se usan los agentes simulados del propio backend.
+  AGENTES_URL: z
+    .string()
+    .url()
+    // Red privada: http solo hacia la propia máquina; en otro caso, https.
+    .refine((u) => u.startsWith('https://') || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(u), 'AGENTES_URL debe ser https:// (http solo hacia localhost)')
+    .optional(),
+  AGENTES_CLAVE: z.string().min(32, 'AGENTES_CLAVE debe tener al menos 32 caracteres').optional(),
+}).refine((c) => !c.AGENTES_URL || c.AGENTES_CLAVE, { message: 'AGENTES_URL exige AGENTES_CLAVE', path: ['AGENTES_CLAVE'] })
 
 export type Config = z.infer<typeof esquema>
 

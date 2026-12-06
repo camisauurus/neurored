@@ -11,7 +11,7 @@ import type { Actor } from './modulos/acceso/repositorio.ts'
 import { crearServicioAuth, SESION_MAX_HORAS, type SesionEmitida } from './modulos/auth/servicio.ts'
 import { DURACION_PRE_2_PASOS_S, verificarAcceso } from './modulos/auth/tokens.ts'
 import { crearServicioPermisos } from './modulos/familia/permisos.ts'
-import { analistaSimulado, type AgenteAnalista } from './modulos/agentes/analista.ts'
+import { analistaSimulado, traductorSimulado, type AgenteAnalista, type AgenteTraductor } from './modulos/agentes/analista.ts'
 import { DISCIPLINAS } from './modulos/terapeuta/dto.ts'
 import { crearServicioTerapeuta, MAX_PREGUNTA, MAX_RESPUESTA_SESION, MOTIVOS_RECHAZO, type MotivoRechazo } from './modulos/terapeuta/servicio.ts'
 
@@ -56,6 +56,8 @@ export interface OpcionesApp {
   limiteAuthPorMinuto?: number
   /** Agente Analista; por omisión, el simulado (sin modelo de lenguaje). */
   analista?: AgenteAnalista
+  /** Agente Traductor; por omisión, el simulado. */
+  traductor?: AgenteTraductor
 }
 
 export function construirApp(
@@ -72,7 +74,7 @@ export function construirApp(
 
   const auth = crearServicioAuth(pool, config.JWT_SECRETO)
   const permisos = crearServicioPermisos(pool)
-  const terapeuta = crearServicioTerapeuta(pool, opciones.analista ?? analistaSimulado)
+  const terapeuta = crearServicioTerapeuta(pool, opciones.analista ?? analistaSimulado, opciones.traductor ?? traductorSimulado)
 
   void app.register(helmet, {
     contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },

@@ -75,7 +75,7 @@ Los mismos del frontend (`marcela@`, `daniela@`, `rodrigo@`, `soto@`, `admin@neu
 | `GET /api/terapeuta/traducciones/:id` · `POST …/aprobar` · `…/editar` · `…/otra-version` | Terapeuta | Aprobar publica a la familia y crea la tarea para la casa (C13–C15) |
 | `GET /api/terapeuta/alertas` · `GET …/:id` · `POST …/:id/resolver` | Terapeuta | Alertas y conflictos del Orquestador: ajustar, publicar o marcar revisada (C17–C18) |
 
-Una decisión de la terapeuta es final: aprobar o rechazar dos veces responde `409 ya_decidida`, y la base lo impide también con un disparador (`004_terapeuta.sql`). El Agente Analista es un puerto (`src/modulos/agentes/analista.ts`); hoy responde una versión simulada sin modelo de lenguaje, que el servicio en Python reemplazará con la misma interfaz.
+Una decisión de la terapeuta es final: aprobar o rechazar dos veces responde `409 ya_decidida`, y la base lo impide también con un disparador (`004_terapeuta.sql`). Los agentes Analista y Traductor son puertos (`src/modulos/agentes/analista.ts`). Sin `AGENTES_URL` responden las versiones simuladas del propio backend; con `AGENTES_URL` y `AGENTES_CLAVE`, el servicio en Python de `agentes/` (`src/modulos/agentes/http.ts`). El agente se llama fuera de la transacción y el resultado se guarda solo si el acceso sigue vigente; cualquier fallo del servicio llega como un error genérico y no se guarda nada.
 
 Las respuestas de error tienen un código estable igual al del frontend (`frontend/src/api/errors.ts`) y un código de seguimiento: `{ "error": "sin_permiso", "seguimiento": "<uuid>" }`.
 
@@ -97,6 +97,6 @@ El frontend llama a `/api/...` en el mismo origen: en desarrollo, el proxy de Vi
 ## Pendiente (siguientes sprints)
 
 - Servicios de familia (tareas, informes), docente (orientaciones del aula), salud y administración, y cuenta y notificaciones de la terapeuta, con los mismos contratos que los mocks del frontend.
-- Servicio de agentes en Python (FastAPI) y la tabla `fragmento` con pgvector (`003_vectores.sql` se omite si la extensión no está instalada).
+- Agente Orquestador (HU08), búsqueda semántica (RAG) de los agentes y la tabla `fragmento` con pgvector (`003_vectores.sql` se omite si la extensión no está instalada).
 - Alta de 2 pasos para cuentas nuevas (código QR) y recuperación de clave por correo.
 - Cifrado por campo (AES-256-GCM) de diagnósticos y medicación.

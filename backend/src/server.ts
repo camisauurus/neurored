@@ -1,10 +1,13 @@
 import { construirApp } from './app.ts'
 import { leerConfig } from './config.ts'
 import { crearPool } from './db.ts'
+import { crearAgentesHttp } from './modulos/agentes/http.ts'
 
 const config = leerConfig()
 const pool = crearPool(config.DATABASE_URL)
-const app = construirApp(config, pool)
+const agentes = config.AGENTES_URL ? crearAgentesHttp({ url: config.AGENTES_URL, clave: config.AGENTES_CLAVE! }) : null
+const app = construirApp(config, pool, agentes ?? {})
+console.log(agentes ? `Agentes: servicio en ${config.AGENTES_URL}` : 'Agentes: simulados (define AGENTES_URL para usar el servicio en Python)')
 
 const cerrar = async () => {
   await app.close()

@@ -1,7 +1,15 @@
 import { comoUsuario, ConfirmarYLanzar, type Cliente, type Pool } from '../../db.ts'
 import { ApiError } from '../../errores.ts'
 import { exigirAccesoNino, registrarDenegacion, type Actor } from '../acceso/repositorio.ts'
-import { primeraOracion, type AgenteAnalista, type EntradaAnalista, type TipoFuente } from '../agentes/analista.ts'
+import {
+  primeraOracion,
+  traductorSimulado,
+  type AgenteAnalista,
+  type AgenteTraductor,
+  type BorradorFamilia,
+  type EntradaAnalista,
+  type TipoFuente,
+} from '../agentes/analista.ts'
 import { auditar } from '../auditoria/auditoria.ts'
 import { fechaHoraLocal, hoyLocal } from '../auth/usuarios.ts'
 import type { NinoDto } from '../familia/permisos.ts'
@@ -58,12 +66,7 @@ export interface DatosSesion {
   recomendacionCasa?: string
 }
 
-export interface BorradorFamilia {
-  resumen: string
-  loQueVimos: string
-  loQueVamosAProbar: string
-  comoAyudarEnCasa: string
-}
+export type { BorradorFamilia }
 
 const sinPermiso = () => new ConfirmarYLanzar(new ApiError('sin_permiso'))
 const yaDecidida = () => new ApiError('ya_decidida')
@@ -171,7 +174,7 @@ async function lineaDeTiempo(c: Cliente, planId: string): Promise<ItemRegistro[]
 
 // ---------- Servicio ----------
 
-export function crearServicioTerapeuta(pool: Pool, analista: AgenteAnalista) {
+export function crearServicioTerapeuta(pool: Pool, analista: AgenteAnalista, traductor: AgenteTraductor = traductorSimulado) {
   const como = <T>(actor: Actor, fn: (c: Cliente) => Promise<T>) => comoUsuario(pool, actor.id, fn)
 
   async function docenteConPermiso(c: Cliente, ninoId: string): Promise<{ id: string; nombre: string } | null> {
@@ -677,20 +680,36 @@ export function crearServicioTerapeuta(pool: Pool, analista: AgenteAnalista) {
         await auditar(c, { actorId: actor.id, accion: 'traduccion.editar', ninoId: nino.id, recurso: `traduccion:${id}` })
       }),
 
-    /** "Pedir otra versión": el Agente Traductor la reescribe más breve. Sigue pendiente. */
-    otraVersionTraduccion: (actor: Actor, id: string) =>
-      como(actor, async (c) => {
+    /**
+     * "Pedir otra versión": el Agente Traductor la reescribe más breve. Sigue pendiente. Como con el
+     * Analista, el agente se llama fuera de la transacción y lo nuevo solo se guarda si nadie cambió
+     * la traducción entretanto (misma versión, aún pendiente) y el acceso sigue vigente.
+     */
+    async otraVersionTraduccion(actor: Actor, id: string) {
+      const t = await como(actor, async (c) => {
         await exigirTerapeuta(c, actor, 'terapeuta.otra_version')
-        const { nino } = await recursoDe(c, actor, 'traduccion', id)
+        await recursoDe(c, actor, 'traduccion', id)
         const t = await leerTraduccion(c, id)
         if (t.estado !== 'pendiente') throw yaDecidida()
-        await c.query(
-          `UPDATE traduccion SET lo_que_vimos = $2, lo_que_vamos_a_probar = $3, como_ayudar_en_casa = $4, version = version + 1, editada_por_terapeuta = false
-           WHERE id = $1`,
-          [id, primeraOracion(t.lo_que_vimos), primeraOracion(t.lo_que_vamos_a_probar), primeraOracion(t.como_ayudar_en_casa)],
+        return t
+      })
+      const nuevo = await traductor.otraVersion({
+        disciplina: t.disciplina,
+        texto: { resumen: t.resumen, loQueVimos: t.lo_que_vimos, loQueVamosAProbar: t.lo_que_vamos_a_probar, comoAyudarEnCasa: t.como_ayudar_en_casa },
+      })
+      await como(actor, async (c) => {
+        await exigirTerapeuta(c, actor, 'terapeuta.otra_version')
+        const { nino } = await recursoDe(c, actor, 'traduccion', id)
+        const r = await c.query(
+          `UPDATE traduccion SET resumen = $3, lo_que_vimos = $4, lo_que_vamos_a_probar = $5, como_ayudar_en_casa = $6,
+             version = version + 1, editada_por_terapeuta = false
+           WHERE id = $1 AND version = $2 AND estado = 'pendiente'`,
+          [id, t.version, nuevo.resumen.trim(), nuevo.loQueVimos.trim(), nuevo.loQueVamosAProbar.trim(), nuevo.comoAyudarEnCasa.trim()],
         )
+        if (r.rowCount !== 1) throw yaDecidida()
         await auditar(c, { actorId: actor.id, actorTipo: 'agente', accion: 'traduccion.otra_version', ninoId: nino.id, recurso: `traduccion:${id}` })
-      }),
+      })
+    },
 
     // ---------- Alertas (C17–C18) ----------
     alertas: (actor: Actor) =>

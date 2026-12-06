@@ -58,14 +58,33 @@ export interface AgenteAnalista {
   proponer(entrada: EntradaAnalista): Promise<BorradorPropuesta | null>
 }
 
+// ---------- Agente Traductor ----------
+
+export interface BorradorFamilia {
+  resumen: string
+  loQueVimos: string
+  loQueVamosAProbar: string
+  comoAyudarEnCasa: string
+}
+
+export interface EntradaTraductor {
+  disciplina: string
+  texto: BorradorFamilia
+}
+
+export interface AgenteTraductor {
+  /** "Pedir otra versión": más breve y clara. La terapeuta la revisa antes de publicarla. */
+  otraVersion(entrada: EntradaTraductor): Promise<BorradorFamilia>
+}
+
 /** "24/11" a partir de "AAAA-MM-DD…". */
 export function fmtCorto(iso: string): string {
   return `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
 }
 
-/** Primera oración de un texto. */
+/** Primera oración de un texto. El punto de una inicial ("T. se calma") no la termina. */
 export function primeraOracion(texto: string): string {
-  const m = texto.match(/^.+?[.!?](\s|$)/)
+  const m = texto.match(/^.+?(?<!\b[A-ZÁÉÍÓÚÑ])[.!?](\s|$)/s)
   return (m ? m[0] : texto).trim()
 }
 
@@ -135,6 +154,17 @@ export const analistaSimulado: AgenteAnalista = {
       ...(e.hayDocente
         ? { aula: { titulo, descripcion: estrategia.descripcion, queObservar: 'Cuánto tiempo se mantiene en la actividad después de aplicar la estrategia.' } }
         : {}),
+    }
+  },
+}
+
+export const traductorSimulado: AgenteTraductor = {
+  async otraVersion({ texto: t }) {
+    return {
+      resumen: t.resumen,
+      loQueVimos: primeraOracion(t.loQueVimos),
+      loQueVamosAProbar: primeraOracion(t.loQueVamosAProbar),
+      comoAyudarEnCasa: primeraOracion(t.comoAyudarEnCasa),
     }
   },
 }
