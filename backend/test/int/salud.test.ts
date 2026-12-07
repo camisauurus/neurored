@@ -5,7 +5,9 @@ import { comoUsuario, crearPool, type Pool } from '../../src/db.ts'
 import { codigoTotpActual } from '../../src/modulos/auth/credenciales.ts'
 import { hoyLocal } from '../../src/modulos/auth/usuarios.ts'
 import { migrar } from '../../scripts/migrar.ts'
+import { cifrarExistentes } from '../../scripts/cifrar-existentes.ts'
 import { sumarDias } from '../../scripts/semilla-terapeuta.ts'
+import { CLAVE_DESARROLLO, crearCifrador } from '../../src/modulos/cifrado/cifrado.ts'
 import { CLAVE_DEMO, SECRETO_TOTP_DEMO, sembrar, type Semilla } from '../../scripts/semilla.ts'
 
 /**
@@ -60,6 +62,7 @@ const post = (quien: string, url: string, payload?: object, a = app) =>
   a.inject({ method: 'POST', url, payload, headers: { authorization: `Bearer ${tokens[quien]}`, origin: ORIGEN } })
 
 const S = '/api/salud'
+const cifrador = crearCifrador(CLAVE_DESARROLLO)
 const medicacion = { tipo: 'medicacion', detalle: 'Ajuste de dosis por la mañana; puede dar cansancio la primera semana.', vigenteDesde: hoy }
 
 describe('salud: consultas', () => {
@@ -112,29 +115,95 @@ describe('salud: indicaciones y Agente Orquestador', () => {
       conflicto: { estrategia: 'Pausa de movimiento antes de tareas de mesa', terapeuta: 'Daniela M.' },
     })
     const id = r.json().id
-    expect((await pool.query('SELECT visible_familia, titulo FROM registro WHERE id = $1', [id])).rows[0]).toEqual({
-      visible_familia: false,
-      titulo: 'Ajuste de dosis por la mañana',
-    })
+    const fila = (await pool.query('SELECT visible_familia, titulo, detalle FROM registro WHERE id = $1', [id])).rows[0]
+    expect(fila.visible_familia).toBe(false)
+    // En la base, título y detalle quedan cifrados; solo la aplicación, con la clave, los lee.
+    expect(fila.titulo).toMatch(/^nrc1:/)
+    expect(fila.detalle).toMatch(/^nrc1:/)
+    expect(`${fila.titulo}${fila.detalle}`).not.toMatch(/dosis|cansancio/)
+    expect(cifrador.descifrar(fila.titulo, 'registro.titulo')).toBe('Ajuste de dosis por la mañana')
     const mias = (await get('soto', `${S}/indicaciones`)).json()
     // Se busca por id: antes de las 8:30 la indicación sembrada para hoy queda primero.
     expect(mias.find((i: { id: string }) => i.id === id)).toMatchObject({ id, ninoId: s.ninos.n1, tipo: 'medicacion', estado: 'en_revision', vigenteDesde: hoy })
 
     const alerta = (await get('daniela', '/api/terapeuta/alertas')).json().abiertas.find((a: { conflicto?: { registroId?: string } }) => a.conflicto?.registroId === id)
-    expect(alerta).toMatchObject({ origen: 'conflicto', urgente: true, conflicto: { estrategiaId: s.terapeuta['e-pausas'], contactoId: s.usuarios['salud-soto'] } })
+    expect(alerta).toMatchObject({
+      origen: 'conflicto',
+      urgente: true,
+      conflicto: { estrategiaId: s.terapeuta['e-pausas'], contactoId: s.usuarios['salud-soto'], indicacion: medicacion.detalle },
+    })
+    const copia = (await pool.query("SELECT conflicto->>'indicacion' AS i FROM alerta WHERE id = $1", [alerta.id])).rows[0].i
+    expect(copia).toMatch(/^nrc1:/)
     const audit = await pool.query("SELECT actor_tipo FROM auditoria WHERE accion = 'orquestador.conflicto' AND recurso = $1", [`registro:${id}`])
     expect(audit.rows).toEqual([{ actor_tipo: 'agente' }])
 
     expect((await post('daniela', `/api/terapeuta/alertas/${alerta.id}/resolver`, { accion: 'publicar' })).statusCode).toBe(204)
     expect((await pool.query('SELECT visible_familia FROM registro WHERE id = $1', [id])).rows[0]).toEqual({ visible_familia: true })
-    expect((await get('soto', `${S}/indicaciones`)).json().find((i: { id: string }) => i.id === id)).toMatchObject({ id, estado: 'vigente' })
+    expect((await get('soto', `${S}/indicaciones`)).json().find((i: { id: string }) => i.id === id)).toMatchObject({
+      id,
+      estado: 'vigente',
+      titulo: 'Ajuste de dosis por la mañana',
+    })
+    // Publicada, la terapeuta la lee en la línea de tiempo del niño, descifrada.
+    const linea = (await get('daniela', `/api/terapeuta/ninos/${s.ninos.n1}/registros`)).json()
+    expect(JSON.stringify(linea)).toContain('Ajuste de dosis por la mañana; puede dar cansancio')
+    expect(JSON.stringify(linea)).not.toContain('nrc1:')
   })
 
   it('un control no pasa por el Orquestador y queda visible', async () => {
     const r = await post('soto', `${S}/pacientes/${s.ninos.n1}/indicaciones`, { tipo: 'control', detalle: 'Control en la consulta.', vigenteDesde: hoy, proximoControl: sumarDias(hoy, 30) })
     expect(r.statusCode, r.body).toBe(201)
     expect(r.json().conflicto).toBeNull()
-    expect((await pool.query('SELECT visible_familia, titulo FROM registro WHERE id = $1', [r.json().id])).rows[0]).toEqual({ visible_familia: true, titulo: 'Próximo control' })
+    const fila = (await pool.query('SELECT visible_familia, titulo FROM registro WHERE id = $1', [r.json().id])).rows[0]
+    expect(fila.visible_familia).toBe(true)
+    expect(cifrador.descifrar(fila.titulo, 'registro.titulo')).toBe('Próximo control')
+  })
+
+  it('la base rechaza una indicación de salud en texto plano, aunque el código se equivocara', async () => {
+    const plano = pool.query(
+      `INSERT INTO registro (plan_id, tipo, autor_id, titulo, detalle)
+       SELECT id, 'indicacion_salud', $2, 'Dosis', 'Texto plano' FROM plan_terapeutico WHERE nino_id = $1`,
+      [s.ninos.n1, s.usuarios['salud-soto']],
+    )
+    await expect(plano).rejects.toThrow(/registro_salud_cifrada/)
+    const alerta = pool.query(
+      `INSERT INTO alerta (plan_id, origen, titulo, detalle, conflicto)
+       SELECT id, 'conflicto', 'x', 'x', '{"indicacion": "texto plano"}' FROM plan_terapeutico WHERE nino_id = $1`,
+      [s.ninos.n1],
+    )
+    await expect(alerta).rejects.toThrow(/alerta_indicacion_cifrada/)
+    // En toda la base no queda ninguna indicación de salud legible.
+    const legibles = await pool.query("SELECT 1 FROM registro WHERE tipo = 'indicacion_salud' AND (titulo NOT LIKE 'nrc1:%' OR detalle NOT LIKE 'nrc1:%')")
+    expect(legibles.rowCount).toBe(0)
+  })
+
+  it('db:cifrar cifra lo guardado antes de la migración y se puede repetir', async () => {
+    const c = await pool.connect()
+    try {
+      // Simula una base anterior: sin las restricciones y con una indicación en texto plano.
+      await c.query('ALTER TABLE registro DROP CONSTRAINT registro_salud_cifrada')
+      await c.query('ALTER TABLE alerta DROP CONSTRAINT alerta_indicacion_cifrada')
+      const viejo = (
+        await c.query<{ id: string }>(
+          `INSERT INTO registro (plan_id, tipo, autor_id, titulo, detalle)
+           SELECT id, 'indicacion_salud', $2, 'Dosis antigua', 'Detalle antiguo' FROM plan_terapeutico WHERE nino_id = $1 RETURNING id`,
+          [s.ninos.n1, s.usuarios['salud-soto']],
+        )
+      ).rows[0]!.id
+      await c.query(`ALTER TABLE registro ADD CONSTRAINT registro_salud_cifrada
+        CHECK (tipo <> 'indicacion_salud' OR (titulo LIKE 'nrc1:%' AND detalle LIKE 'nrc1:%')) NOT VALID`)
+      await c.query(`ALTER TABLE alerta ADD CONSTRAINT alerta_indicacion_cifrada
+        CHECK (conflicto IS NULL OR NOT (conflicto ? 'indicacion') OR conflicto->>'indicacion' LIKE 'nrc1:%') NOT VALID`)
+
+      expect(await cifrarExistentes(c, cifrador)).toEqual({ registros: 1, alertas: 0 })
+      const f = (await c.query('SELECT titulo, detalle FROM registro WHERE id = $1', [viejo])).rows[0]
+      expect(cifrador.descifrar(f.detalle, 'registro.detalle')).toBe('Detalle antiguo')
+      expect(await cifrarExistentes(c, cifrador)).toEqual({ registros: 0, alertas: 0 })
+      const validas = await c.query("SELECT conname FROM pg_constraint WHERE conname IN ('registro_salud_cifrada', 'alerta_indicacion_cifrada') AND convalidated")
+      expect(validas.rowCount).toBe(2)
+    } finally {
+      c.release()
+    }
   })
 
   it('valida la indicación', async () => {

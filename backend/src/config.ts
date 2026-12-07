@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import { z } from 'zod'
+import { claveValida } from './modulos/cifrado/cifrado.ts'
 
 /** Configuración desde el entorno, validada al iniciar: una variable mal puesta detiene el arranque. */
 const esquema = z.object({
@@ -23,7 +24,12 @@ const esquema = z.object({
     .refine((u) => u.startsWith('https://') || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(u), 'AGENTES_URL debe ser https:// (http solo hacia localhost)')
     .optional(),
   AGENTES_CLAVE: z.string().min(32, 'AGENTES_CLAVE debe tener al menos 32 caracteres').optional(),
-}).refine((c) => !c.AGENTES_URL || c.AGENTES_CLAVE, { message: 'AGENTES_URL exige AGENTES_CLAVE', path: ['AGENTES_CLAVE'] })
+  // Clave del cifrado por campo de los datos de salud (32 bytes en base64). Obligatoria en producción;
+  // en desarrollo se usa la clave fija de `cifrado.ts`, solo para datos ficticios.
+  CLAVE_CIFRADO: z.string().refine(claveValida, 'CLAVE_CIFRADO debe ser de 32 bytes en base64 (openssl rand -base64 32)').optional(),
+})
+  .refine((c) => !c.AGENTES_URL || c.AGENTES_CLAVE, { message: 'AGENTES_URL exige AGENTES_CLAVE', path: ['AGENTES_CLAVE'] })
+  .refine((c) => !c.PRODUCCION || c.CLAVE_CIFRADO, { message: 'en producción CLAVE_CIFRADO es obligatoria', path: ['CLAVE_CIFRADO'] })
 
 export type Config = z.infer<typeof esquema>
 
