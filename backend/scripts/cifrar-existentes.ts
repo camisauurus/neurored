@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import pg from 'pg'
-import { CLAVE_DESARROLLO, crearCifrador, estaCifrado, type Cifrador } from '../src/modulos/cifrado/cifrado.ts'
+import { CLAVE_DESARROLLO, crearCifrador, estaCifrado, listaClaves, type Cifrador } from '../src/modulos/cifrado/cifrado.ts'
 
 /**
  * Cifra los datos de salud que se guardaron en texto plano antes de la migración 009 (título y
@@ -40,10 +40,10 @@ export async function cifrarExistentes(c: pg.ClientBase, cifrador: Cifrador): Pr
   }
 }
 
-/** La clave del entorno, o la de desarrollo fuera de producción. */
+/** La clave del entorno (y las anteriores, para leer), o la de desarrollo fuera de producción. */
 export function cifradorDelEntorno(env: NodeJS.ProcessEnv = process.env): Cifrador {
   if (!env.CLAVE_CIFRADO && env.PRODUCCION === 'true') throw new Error('Falta CLAVE_CIFRADO (obligatoria en producción)')
-  return crearCifrador(env.CLAVE_CIFRADO ?? CLAVE_DESARROLLO)
+  return crearCifrador(env.CLAVE_CIFRADO ?? CLAVE_DESARROLLO, listaClaves(env.CLAVES_CIFRADO_ANTERIORES))
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
