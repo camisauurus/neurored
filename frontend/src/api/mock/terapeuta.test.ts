@@ -99,8 +99,9 @@ describe('servicios de la terapeuta (datos ficticios)', () => {
         respuesta: 'Se mantuvo sentado 9 minutos tras pausa de saltos.',
       }),
     )
+    // Se busca por su texto: antes de las 08:30 la indicación de salud de hoy queda más arriba.
     const r = await esperar(terapeuta.registros('n1'))
-    expect(r.items[0]).toMatchObject({ tipo: 'sesion', etiqueta: 'Sesión TO' })
+    expect(r.items.find((i) => i.tipo === 'sesion' && JSON.stringify(i).includes('9 minutos'))).toMatchObject({ etiqueta: 'Sesión TO' })
     const h = await esperar(terapeuta.historial('n1'))
     expect(h.eventos[0].accion).toBe('Registró sesión de TO')
   })
