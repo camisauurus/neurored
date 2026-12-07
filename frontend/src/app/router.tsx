@@ -13,6 +13,7 @@ import {
 } from '@/features/admin/AdminPages'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { BloqueadaPage, RecuperarPage, SesionCerradaPage } from '@/features/auth/MensajesAcceso'
+import { RestablecerPage } from '@/features/auth/RestablecerPage'
 import { VerificacionPage } from '@/features/auth/VerificacionPage'
 import {
   AvisosDocentePage,
@@ -72,6 +73,7 @@ export const rutas: RouteObject[] = [
       { path: 'ingresar/bloqueada', element: <BloqueadaPage /> },
       { path: 'sesion-cerrada', element: <SesionCerradaPage /> },
       { path: 'recuperar', element: <RecuperarPage /> },
+      { path: 'restablecer', element: <RestablecerPage /> },
 
       // Estados (G01–G03)
       { path: 'sin-permiso', element: <SinPermisoPage /> },

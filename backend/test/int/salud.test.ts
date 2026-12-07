@@ -117,7 +117,8 @@ describe('salud: indicaciones y Agente Orquestador', () => {
       titulo: 'Ajuste de dosis por la mañana',
     })
     const mias = (await get('soto', `${S}/indicaciones`)).json()
-    expect(mias[0]).toMatchObject({ id, ninoId: s.ninos.n1, tipo: 'medicacion', estado: 'en_revision', vigenteDesde: hoy })
+    // Se busca por id: antes de las 8:30 la indicación sembrada para hoy queda primero.
+    expect(mias.find((i: { id: string }) => i.id === id)).toMatchObject({ id, ninoId: s.ninos.n1, tipo: 'medicacion', estado: 'en_revision', vigenteDesde: hoy })
 
     const alerta = (await get('daniela', '/api/terapeuta/alertas')).json().abiertas.find((a: { conflicto?: { registroId?: string } }) => a.conflicto?.registroId === id)
     expect(alerta).toMatchObject({ origen: 'conflicto', urgente: true, conflicto: { estrategiaId: s.terapeuta['e-pausas'], contactoId: s.usuarios['salud-soto'] } })
@@ -126,7 +127,7 @@ describe('salud: indicaciones y Agente Orquestador', () => {
 
     expect((await post('daniela', `/api/terapeuta/alertas/${alerta.id}/resolver`, { accion: 'publicar' })).statusCode).toBe(204)
     expect((await pool.query('SELECT visible_familia FROM registro WHERE id = $1', [id])).rows[0]).toEqual({ visible_familia: true })
-    expect((await get('soto', `${S}/indicaciones`)).json()[0]).toMatchObject({ id, estado: 'vigente' })
+    expect((await get('soto', `${S}/indicaciones`)).json().find((i: { id: string }) => i.id === id)).toMatchObject({ id, estado: 'vigente' })
   })
 
   it('un control no pasa por el Orquestador y queda visible', async () => {

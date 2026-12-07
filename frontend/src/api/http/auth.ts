@@ -1,6 +1,7 @@
 import { ApiError } from '../errors'
+import type { ResultadoClave, TipoEnlace } from '../mock/auth'
 import type { Usuario } from '../types'
-import { alSesionExpirada, fijarToken, noDisponible, peticion, renovar } from './cliente'
+import { alSesionExpirada, fijarToken, peticion, renovar } from './cliente'
 
 /**
  * Inicio de sesión contra la API. El token de acceso queda en memoria (`cliente.ts`); la cookie de
@@ -32,9 +33,21 @@ export async function verificarCodigo(codigo: string): Promise<void> {
   fijarToken(r.accessToken)
 }
 
-export async function solicitarRecuperacion(_email: string): Promise<void> {
-  // La recuperación por correo aún no existe en la API (backend/README, "Pendiente").
-  noDisponible('auth.recuperacion')
+/** La respuesta es la misma exista o no el correo. */
+export async function solicitarRecuperacion(email: string): Promise<void> {
+  await peticion('POST', `${A}/recuperar`, { cuerpo: { email: email.trim() }, sinRenovar: true })
+}
+
+export function revisarEnlace(token: string): Promise<{ tipo: TipoEnlace; nombreCorto: string }> {
+  return peticion('POST', `${A}/enlace`, { cuerpo: { token }, sinRenovar: true })
+}
+
+export function crearClave(token: string, clave: string): Promise<ResultadoClave> {
+  return peticion('POST', `${A}/clave`, { cuerpo: { token, clave }, sinRenovar: true })
+}
+
+export function activarDosPasos(enrolamiento: string, codigo: string): Promise<{ codigosRespaldo: string[] }> {
+  return peticion('POST', `${A}/2pasos/activar`, { cuerpo: { enrolamiento, codigo: codigo.trim() }, sinRenovar: true })
 }
 
 /** Al abrir la app: si la cookie de renovación sigue vigente, recupera la sesión sin pedir la clave. */

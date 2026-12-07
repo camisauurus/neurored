@@ -9,6 +9,10 @@ import type { Pool } from './db.ts'
 import { ApiError } from './errores.ts'
 import type { Actor } from './modulos/acceso/repositorio.ts'
 import { crearServicioAuth, SESION_MAX_HORAS, type SesionEmitida } from './modulos/auth/servicio.ts'
+import { crearServicioCuenta } from './modulos/auth/cuenta.ts'
+import { CLAVE_MAX } from './modulos/auth/credenciales.ts'
+import { crearServicioAdmin, PERIODOS_IMPACTO } from './modulos/admin/servicio.ts'
+import { correoConsola, correoDesactivado, type Correo } from './modulos/correo/correo.ts'
 import { DURACION_PRE_2_PASOS_S, verificarAcceso } from './modulos/auth/tokens.ts'
 import { crearServicioPermisos } from './modulos/familia/permisos.ts'
 import {
@@ -104,6 +108,18 @@ const cuerpoPerfilLectura = z.object({
   minutosSemana: z.union([z.literal(MINUTOS_SEMANA[0]), z.literal(MINUTOS_SEMANA[1]), z.literal(MINUTOS_SEMANA[2])]),
 })
 
+const disciplina = z.enum(Object.keys(DISCIPLINAS) as [string, ...string[]])
+const consultaImpacto = z.object({ periodo: z.enum(PERIODOS_IMPACTO).default('mes') })
+const idGrupoImpacto = z.object({ id: z.union([disciplina, z.literal('otras')]) })
+const cuerpoTerapeuta = z.object({ nombre: z.string().trim().min(2).max(80), email: z.string().trim().email().max(254), disciplina })
+const cuerpoDisciplina = z.object({ disciplina })
+const cuerpoEstado = z.object({ activo: z.boolean() })
+const cuerpoRecuperar = z.object({ email: z.string().trim().email().max(254) })
+const tokenEnlace = z.string().regex(/^[A-Za-z0-9_-]{40,60}$/)
+const cuerpoEnlace = z.object({ token: tokenEnlace })
+const cuerpoClave = z.object({ token: tokenEnlace, clave: z.string().max(CLAVE_MAX) })
+const cuerpoActivar2Pasos = z.object({ enrolamiento: z.string().min(20).max(2000), codigo: z.string().trim().regex(/^\d{6}$/) })
+
 export interface OpcionesApp {
   /** Peticiones por minuto e IP a las rutas de autenticación (10 por omisión). */
   limiteAuthPorMinuto?: number
@@ -113,10 +129,12 @@ export interface OpcionesApp {
   traductor?: AgenteTraductor
   /** Agente Orquestador; por omisión, el simulado. */
   orquestador?: AgenteOrquestador
+  /** Correo saliente; por omisión, según CORREO_MODO (consola fuera de producción). */
+  correo?: Correo
 }
 
 export function construirApp(
-  config: Pick<Config, 'JWT_SECRETO' | 'FRONTEND_ORIGEN' | 'PRODUCCION'>,
+  config: Pick<Config, 'JWT_SECRETO' | 'FRONTEND_ORIGEN' | 'PRODUCCION'> & Partial<Pick<Config, 'APP_URL' | 'CORREO_MODO'>>,
   pool: Pool,
   opciones: OpcionesApp = {},
 ): FastifyInstance {
@@ -128,6 +146,10 @@ export function construirApp(
   })
 
   const auth = crearServicioAuth(pool, config.JWT_SECRETO)
+  const modoCorreo = config.CORREO_MODO ?? (config.PRODUCCION ? 'desactivado' : 'consola')
+  const correo = opciones.correo ?? (modoCorreo === 'consola' ? correoConsola : correoDesactivado)
+  const cuentas = crearServicioCuenta(pool, config.JWT_SECRETO, correo, (config.APP_URL ?? config.FRONTEND_ORIGEN).replace(/\/$/, ''))
+  const admin = crearServicioAdmin(pool, cuentas)
   const permisos = crearServicioPermisos(pool)
   const familia = crearServicioFamilia(pool)
   const docente = crearServicioDocente(pool)
@@ -242,6 +264,21 @@ export function construirApp(
     reply.clearCookie(COOKIE_RENOVAR, { path: RUTA_AUTH })
     reply.clearCookie(COOKIE_2_PASOS, { path: RUTA_AUTH })
     return reply.status(204).send()
+  })
+
+  // A06 · Recuperar la contraseña y primer ingreso de una cuenta creada por administración (F05).
+  app.post(`${RUTA_AUTH}/recuperar`, limiteAuth, async (req, reply) => {
+    await cuentas.solicitarRecuperacion(cuerpoRecuperar.parse(req.body).email, req.ip)
+    return reply.status(204).send()
+  })
+  app.post(`${RUTA_AUTH}/enlace`, limiteAuth, async (req) => cuentas.enlace(cuerpoEnlace.parse(req.body).token))
+  app.post(`${RUTA_AUTH}/clave`, limiteAuth, async (req) => {
+    const { token, clave } = cuerpoClave.parse(req.body)
+    return cuentas.cambiarClave(token, clave, req.ip)
+  })
+  app.post(`${RUTA_AUTH}/2pasos/activar`, limiteAuth, async (req) => {
+    const { enrolamiento, codigo } = cuerpoActivar2Pasos.parse(req.body)
+    return cuentas.activarDosPasos(enrolamiento, codigo, req.ip)
   })
 
   // ---------- Rutas con sesión: cada una declara su rol; lo no declarado no existe ----------
@@ -378,6 +415,26 @@ export function construirApp(
       await salud.guardarNotificaciones(req.actor!, cuerpoNotifSalud.parse(req.body))
       return reply.status(204).send()
     })
+
+    // F01–F07 · Administración: indicadores agregados y cuentas del equipo (nunca datos clínicos).
+    const A = '/api/admin'
+    privado.get(`${A}/impacto`, async (req) => admin.impacto(req.actor!, consultaImpacto.parse(req.query).periodo))
+    privado.get(`${A}/impacto/:id`, async (req) =>
+      admin.impactoDisciplina(req.actor!, idGrupoImpacto.parse(req.params).id, consultaImpacto.parse(req.query).periodo),
+    )
+    privado.get(`${A}/reporte`, async (req) => admin.reporte(req.actor!))
+    privado.get(`${A}/equipo`, async (req) => admin.equipo(req.actor!))
+    privado.get(`${A}/equipo/:id`, async (req) => admin.cuentaEquipo(req.actor!, id(req)))
+    privado.post(`${A}/equipo`, async (req, reply) => reply.status(201).send(await admin.crearTerapeuta(req.actor!, cuerpoTerapeuta.parse(req.body))))
+    privado.post(`${A}/equipo/:id/disciplina`, async (req, reply) => {
+      await admin.cambiarDisciplina(req.actor!, id(req), cuerpoDisciplina.parse(req.body).disciplina)
+      return reply.status(204).send()
+    })
+    privado.post(`${A}/equipo/:id/estado`, async (req, reply) => {
+      await admin.cambiarEstado(req.actor!, id(req), cuerpoEstado.parse(req.body).activo)
+      return reply.status(204).send()
+    })
+    privado.get(`${A}/cuenta`, async (req) => admin.cuenta(req.actor!))
   })
 
   return app

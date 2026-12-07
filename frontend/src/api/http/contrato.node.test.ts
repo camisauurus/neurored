@@ -2,12 +2,14 @@ import { createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import * as mockAdmin from '../mock/admin'
 import * as mockDocente from '../mock/docente'
 import * as mockFamilia from '../mock/familia'
 import * as mockSalud from '../mock/salud'
 import * as mockTerapeuta from '../mock/terapeuta'
 import { leer } from '../mock/store'
 import * as auth from './auth'
+import { admin } from './admin'
 import { fijarToken, usarFetch } from './cliente'
 import * as docente from './docente'
 import { familia } from './familia'
@@ -135,6 +137,8 @@ async function comparar<T>(email: string, real: () => Promise<T>, ficticio: () =
   return { real: a, ficticio: b, diferencias: diferencias(forma(b), forma(a)).filter((d) => !OPCIONALES_USUARIO.test(d)) }
 }
 
+const ADMIN = 'admin@neurored.test'
+
 const porCodigo = <F extends { nino: { id: string; codigo?: string } }>(filas: F[], codigo: string) => filas.find((f) => f.nino.codigo === codigo)!.nino.id
 
 describe.skipIf(!API)('contrato con la API real', () => {
@@ -160,6 +164,12 @@ describe.skipIf(!API)('contrato con la API real', () => {
     ['familia', 'glosario', () => comparar('marcela@neurored.test', familia.glosario, mockFamilia.glosario)],
     ['familia', 'cápsulas', () => comparar('marcela@neurored.test', familia.capsulas, mockFamilia.capsulas)],
     ['familia', 'cuenta', () => comparar('marcela@neurored.test', familia.cuenta, mockFamilia.cuenta)],
+    ['admin', 'impacto del mes', () => comparar(ADMIN, () => admin.impacto('mes'), () => mockAdmin.impacto('mes'))],
+    ['admin', 'impacto del año', () => comparar(ADMIN, () => admin.impacto('anio'), () => mockAdmin.impacto('anio'))],
+    ['admin', 'impacto de T.O.', () => comparar(ADMIN, () => admin.impactoDisciplina('terapia_ocupacional'), () => mockAdmin.impactoDisciplina('terapia_ocupacional'))],
+    ['admin', 'reporte', () => comparar(ADMIN, admin.reporte, mockAdmin.reporte)],
+    ['admin', 'equipo', () => comparar(ADMIN, admin.equipo, mockAdmin.equipo)],
+    ['admin', 'cuenta', () => comparar(ADMIN, admin.cuenta, mockAdmin.cuenta)],
   ]
 
   it.each(casos)('%s · %s', async (_, __, caso) => {
@@ -211,6 +221,14 @@ describe.skipIf(!API)('contrato con la API real', () => {
       ...(await comparar(rodrigo, () => docente.estudiante(realD), () => mockDocente.estudiante(fictD))).diferencias,
       ...(await comparar(soto, () => salud.evolucion(realS, 'todo'), () => mockSalud.evolucion(fictS, 'todo'))).diferencias,
     ]
+    expect(d.join(SALTO)).toBe('')
+  })
+
+  it('admin · cuenta de una terapeuta del equipo', async () => {
+    const daniela = (f: { filas: { id: string; email: string }[] }) => f.filas.find((x) => x.email === 'daniela@neurored.test')!.id
+    const ids = await comparar(ADMIN, admin.equipo, mockAdmin.equipo)
+    const d = (await comparar(ADMIN, () => admin.cuentaEquipo(daniela(ids.real)), () => mockAdmin.cuentaEquipo(daniela(ids.ficticio))))
+      .diferencias
     expect(d.join(SALTO)).toBe('')
   })
 

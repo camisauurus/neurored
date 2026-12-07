@@ -11,6 +11,10 @@ export const CLAVE_DEMO = 'neurored-demo-2026'
 export const CODIGO_2_PASOS_DEMO = '123456'
 /** Código de respaldo (A03, "Usar un código de respaldo") que acepta el modo de datos ficticios. */
 export const CODIGO_RESPALDO_DEMO = 'NR-RESPALDO-01'
+/** Enlaces de demostración (con datos ficticios no se envían correos): abrir `/restablecer#<enlace>`. */
+export const ENLACE_RECUPERACION_DEMO = 'demo-recuperacion-neurored-2026-enlace-de-un-uso'
+export const ENLACE_INVITACION_DEMO = 'demo-invitacion-neurored-2026-enlace-de-un-uso'
+export const SECRETO_2_PASOS_DEMO = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'
 
 export const usuarios: Usuario[] = [
   {

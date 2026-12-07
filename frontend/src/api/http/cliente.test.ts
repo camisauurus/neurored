@@ -118,9 +118,27 @@ describe('inicio de sesión por HTTP', () => {
   })
 })
 
-describe('servicios que la API aún no ofrece', () => {
-  it('responden "no disponible" en vez de inventar datos', async () => {
-    servidor({})
-    await expect(admin.impacto()).rejects.toMatchObject({ codigo: 'desconocido', message: 'no_disponible_en_la_api', detalle: { servicio: 'admin.impacto' } })
+describe('administración y enlaces de la cuenta', () => {
+  it('el periodo del impacto va en la consulta y el id de la cuenta codificado', async () => {
+    const llamadas = servidor({
+      'GET /api/admin/impacto?periodo=anio': () => json({ mes: 'noviembre 2026' }),
+      'POST /api/admin/equipo/a%2Fb/estado': () => new Response(null, { status: 204 }),
+    })
+    expect(await admin.impacto('anio')).toEqual({ mes: 'noviembre 2026' })
+    await admin.cambiarEstado('a/b', false)
+    expect(llamadas[1]!.init.body).toBe('{"activo":false}')
+  })
+
+  it('un correo ya registrado llega como "correo_en_uso", que la pantalla reconoce', async () => {
+    servidor({ 'POST /api/admin/equipo': () => json({ error: 'correo_en_uso', seguimiento: 's1' }, 409) })
+    await expect(admin.crearTerapeuta({ nombre: 'X Y', email: 'x@y.cl', disciplina: 'psicologia' })).rejects.toMatchObject({
+      codigo: 'desconocido',
+      message: 'correo_en_uso',
+    })
+  })
+
+  it('un enlace vencido llega como "enlace_invalido"', async () => {
+    servidor({ 'POST /api/auth/enlace': () => json({ error: 'enlace_invalido' }, 410) })
+    await expect(auth.revisarEnlace('x'.repeat(43))).rejects.toMatchObject({ codigo: 'desconocido', message: 'enlace_invalido' })
   })
 })
