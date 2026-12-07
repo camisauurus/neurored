@@ -1,0 +1,323 @@
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify'
+import cookie from '@fastify/cookie'
+import helmet from '@fastify/helmet'
+import rateLimit from '@fastify/rate-limit'
+import { z } from 'zod'
+import { randomUUID } from 'node:crypto'
+import type { Config } from './config.ts'
+import type { Pool } from './db.ts'
+import { ApiError } from './errores.ts'
+import type { Actor } from './modulos/acceso/repositorio.ts'
+import { crearServicioAuth, SESION_MAX_HORAS, type SesionEmitida } from './modulos/auth/servicio.ts'
+import { DURACION_PRE_2_PASOS_S, verificarAcceso } from './modulos/auth/tokens.ts'
+import { crearServicioPermisos } from './modulos/familia/permisos.ts'
+import { analistaSimulado, traductorSimulado, type AgenteAnalista, type AgenteTraductor } from './modulos/agentes/analista.ts'
+import { DISCIPLINAS } from './modulos/terapeuta/dto.ts'
+import {
+  APOYOS_AULA,
+  crearServicioDocente,
+  MAX_COMENTARIO_EQUIPO,
+  MAX_OBSERVACION_AULA,
+  PARTICIPACIONES,
+} from './modulos/docente/servicio.ts'
+import { orquestadorSimulado, type AgenteOrquestador } from './modulos/agentes/orquestador.ts'
+import { crearServicioSalud, MAX_INDICACION, PERIODOS, TIPOS_INDICACION } from './modulos/salud/servicio.ts'
+import { crearServicioTerapeuta, MAX_PREGUNTA, MAX_RESPUESTA_SESION, MOTIVOS_RECHAZO, type MotivoRechazo } from './modulos/terapeuta/servicio.ts'
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    actor?: Actor
+  }
+}
+
+const COOKIE_RENOVAR = 'nr_renovar'
+const COOKIE_2_PASOS = 'nr_2pasos'
+const RUTA_AUTH = '/api/auth'
+
+const credenciales = z.object({ email: z.string().trim().email().max(254), clave: z.string().min(1).max(128) })
+const codigo = z.object({ codigo: z.string().trim().min(6).max(32) })
+const idUuid = z.object({ id: z.string().uuid() })
+
+const fechaDia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+const textoFamilia = z.string().trim().min(1).max(1000)
+const cuerpoLimite = z.object({ limite: z.number().int().min(1).max(3) })
+const cuerpoSesion = z.object({
+  fecha: fechaDia,
+  disciplina: z.enum(Object.keys(DISCIPLINAS) as [string, ...string[]]),
+  objetivoId: z.string().uuid().optional(),
+  estrategiaId: z.string().uuid().optional(),
+  respuesta: z.string().trim().min(1).max(MAX_RESPUESTA_SESION),
+  recomendacionCasa: z.string().trim().max(MAX_RESPUESTA_SESION).optional(),
+})
+const cuerpoPropuesta = z.object({
+  pregunta: z.string().trim().min(1).max(MAX_PREGUNTA),
+  fuentes: z.array(z.enum(['sesion', 'hogar', 'escuela', 'salud'])).min(1).max(4),
+})
+const cuerpoRechazo = z.object({
+  motivo: z.enum(Object.keys(MOTIVOS_RECHAZO) as [MotivoRechazo, ...MotivoRechazo[]]),
+  comentario: z.string().trim().max(500).optional(),
+})
+const cuerpoTraduccion = z.object({ resumen: textoFamilia, loQueVimos: textoFamilia, loQueVamosAProbar: textoFamilia, comoAyudarEnCasa: textoFamilia })
+const cuerpoAlerta = z.object({ accion: z.enum(['ajustar', 'publicar', 'revisada']) })
+const textoAula = z.string().trim().min(1).max(500)
+const cuerpoOrientacion = z.object({ titulo: z.string().trim().min(1).max(120), descripcion: textoAula, queObservar: textoAula })
+const cuerpoObservacion = z.object({
+  participacion: z.enum(PARTICIPACIONES),
+  apoyos: z.array(z.enum(APOYOS_AULA)).max(APOYOS_AULA.length).default([]),
+  comoSeRegulo: z.string().trim().min(1).max(MAX_OBSERVACION_AULA),
+  comentario: z.string().trim().max(MAX_COMENTARIO_EQUIPO).optional(),
+})
+const cuerpoNotifDocente = z.object({ orientaciones: z.boolean() })
+const cuerpoIndicacion = z.object({
+  tipo: z.enum(TIPOS_INDICACION),
+  detalle: z.string().trim().min(1).max(MAX_INDICACION),
+  vigenteDesde: fechaDia,
+  proximoControl: fechaDia.optional(),
+})
+const consultaEvolucion = z.object({ periodo: z.enum(PERIODOS).default('30') })
+const cuerpoNotifSalud = z.object({ revision: z.boolean() })
+const cuerpoNotifTerapeuta = z.object({ propuestas: z.boolean(), alertas: z.boolean(), registros: z.boolean() })
+
+export interface OpcionesApp {
+  /** Peticiones por minuto e IP a las rutas de autenticación (10 por omisión). */
+  limiteAuthPorMinuto?: number
+  /** Agente Analista; por omisión, el simulado (sin modelo de lenguaje). */
+  analista?: AgenteAnalista
+  /** Agente Traductor; por omisión, el simulado. */
+  traductor?: AgenteTraductor
+  /** Agente Orquestador; por omisión, el simulado. */
+  orquestador?: AgenteOrquestador
+}
+
+export function construirApp(
+  config: Pick<Config, 'JWT_SECRETO' | 'FRONTEND_ORIGEN' | 'PRODUCCION'>,
+  pool: Pool,
+  opciones: OpcionesApp = {},
+): FastifyInstance {
+  const app = Fastify({
+    logger: { level: config.PRODUCCION ? 'info' : 'warn', redact: ['req.headers.authorization', 'req.headers.cookie'] },
+    trustProxy: 'loopback', // solo el proxy local agrega X-Forwarded-For
+    bodyLimit: 64 * 1024,
+    genReqId: () => randomUUID(),
+  })
+
+  const auth = crearServicioAuth(pool, config.JWT_SECRETO)
+  const permisos = crearServicioPermisos(pool)
+  const docente = crearServicioDocente(pool)
+  const salud = crearServicioSalud(pool, opciones.orquestador ?? orquestadorSimulado)
+  const terapeuta = crearServicioTerapeuta(pool, opciones.analista ?? analistaSimulado, opciones.traductor ?? traductorSimulado)
+
+  void app.register(helmet, {
+    contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
+    hsts: config.PRODUCCION,
+  })
+  void app.register(cookie)
+  void app.register(rateLimit, { max: 120, timeWindow: '1 minute' })
+
+  const opcionesCookie = (maxAgeS: number) => ({
+    httpOnly: true,
+    secure: config.PRODUCCION,
+    sameSite: 'strict' as const,
+    path: RUTA_AUTH,
+    maxAge: maxAgeS,
+  })
+
+  // ---------- Manejo centralizado de errores: mensajes genéricos y código de seguimiento ----------
+
+  app.setErrorHandler((error: unknown, req, reply) => {
+    if (error instanceof ApiError) {
+      return reply.status(error.estadoHttp).send({ error: error.codigo, detalle: error.detalle, seguimiento: req.id })
+    }
+    if (error instanceof z.ZodError) {
+      return reply.status(400).send({
+        error: 'datos_invalidos',
+        detalle: { campos: error.issues.map((i) => i.path.join('.')) },
+        seguimiento: req.id,
+      })
+    }
+    const e = error as { statusCode?: number }
+    if (e.statusCode === 429) return reply.status(429).send({ error: 'demasiadas_solicitudes', seguimiento: req.id })
+    if (e.statusCode && e.statusCode < 500) return reply.status(e.statusCode).send({ error: 'datos_invalidos', seguimiento: req.id })
+    req.log.error({ err: error }, 'error no controlado')
+    return reply.status(500).send({ error: 'desconocido', seguimiento: req.id })
+  })
+
+  app.setNotFoundHandler((req, reply) => reply.status(404).send({ error: 'no_encontrado', seguimiento: req.id }))
+
+  // ---------- Defensa CSRF: toda petición que cambia algo debe venir del frontend ----------
+
+  app.addHook('onRequest', async (req) => {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return
+    const origen = req.headers.origin
+    const sitio = req.headers['sec-fetch-site']
+    const permitido = origen ? origen === config.FRONTEND_ORIGEN : sitio === undefined || sitio === 'same-origin'
+    if (!permitido) throw new ApiError('sin_permiso')
+  })
+
+  // ---------- Autenticación ----------
+
+  async function exigirSesion(req: FastifyRequest): Promise<void> {
+    const h = req.headers.authorization
+    if (!h?.startsWith('Bearer ')) throw new ApiError('sesion_expirada')
+    const claims = await verificarAcceso(h.slice(7), config.JWT_SECRETO)
+    // Rol y estado se releen de la base: una cuenta desactivada pierde el acceso de inmediato.
+    const u = await auth.usuarioActivo(claims.sub)
+    req.actor = { id: u.id, rol: u.rol, activo: u.activo }
+  }
+
+  function entregarSesion(reply: FastifyReply, s: SesionEmitida) {
+    reply.setCookie(COOKIE_RENOVAR, s.renovacion, opcionesCookie(SESION_MAX_HORAS * 3600))
+    reply.clearCookie(COOKIE_2_PASOS, { path: RUTA_AUTH })
+    return { usuario: s.usuario, requiere2Pasos: false, accessToken: s.accessToken }
+  }
+
+  const limiteAuth = { config: { rateLimit: { max: opciones.limiteAuthPorMinuto ?? 10, timeWindow: '1 minute' } } }
+
+  app.get('/api/salud', async () => ({ ok: true }))
+
+  app.post(`${RUTA_AUTH}/ingresar`, limiteAuth, async (req, reply) => {
+    const { email, clave } = credenciales.parse(req.body)
+    const r = await auth.iniciarSesion(email, clave, req.ip)
+    if (r.requiere2Pasos) {
+      reply.setCookie(COOKIE_2_PASOS, r.pre2Pasos, opcionesCookie(DURACION_PRE_2_PASOS_S))
+      return { usuario: r.usuario, requiere2Pasos: true }
+    }
+    return entregarSesion(reply, r.sesion)
+  })
+
+  app.post(`${RUTA_AUTH}/verificar`, limiteAuth, async (req, reply) => {
+    const pre = req.cookies[COOKIE_2_PASOS]
+    if (!pre) throw new ApiError('sesion_expirada')
+    const s = await auth.verificarCodigo(pre, codigo.parse(req.body).codigo, req.ip)
+    return entregarSesion(reply, s)
+  })
+
+  app.post(`${RUTA_AUTH}/renovar`, limiteAuth, async (req, reply) => {
+    const token = req.cookies[COOKIE_RENOVAR]
+    if (!token) throw new ApiError('sesion_expirada')
+    try {
+      return entregarSesion(reply, await auth.renovar(token))
+    } catch (e) {
+      reply.clearCookie(COOKIE_RENOVAR, { path: RUTA_AUTH })
+      throw e
+    }
+  })
+
+  app.post(`${RUTA_AUTH}/salir`, async (req, reply) => {
+    let usuarioId: string | null = null
+    try {
+      await exigirSesion(req)
+      usuarioId = req.actor!.id
+    } catch {
+      // Salir siempre funciona, aunque el token de acceso ya haya vencido.
+    }
+    await auth.cerrarSesion(req.cookies[COOKIE_RENOVAR], usuarioId)
+    reply.clearCookie(COOKIE_RENOVAR, { path: RUTA_AUTH })
+    reply.clearCookie(COOKIE_2_PASOS, { path: RUTA_AUTH })
+    return reply.status(204).send()
+  })
+
+  // ---------- Rutas con sesión: cada una declara su rol; lo no declarado no existe ----------
+
+  app.register(async (privado) => {
+    privado.addHook('onRequest', exigirSesion)
+
+    privado.get('/api/yo', async (req) => auth.usuarioActivo(req.actor!.id))
+
+    // HU09 · Consentimientos (persona cuidadora que es representante legal).
+    privado.get('/api/familia/permisos', async (req) => permisos.listar(req.actor!))
+    privado.post('/api/familia/permisos/:id/revocar', async (req) => permisos.revocar(req.actor!, idUuid.parse(req.params).id))
+    privado.post('/api/familia/permisos/:id/autorizar', async (req) => permisos.autorizar(req.actor!, idUuid.parse(req.params).id))
+
+    // HU01–HU03 · Terapeuta: plan vivo, sesiones, propuestas del Analista, traducciones y alertas.
+    const T = '/api/terapeuta'
+    const id = (req: FastifyRequest) => idUuid.parse(req.params).id
+    privado.get(`${T}/pendientes`, async (req) => terapeuta.pendientes(req.actor!))
+    privado.get(`${T}/ninos`, async (req) => terapeuta.ninos(req.actor!))
+    privado.get(`${T}/ninos/:id/ficha`, async (req) => terapeuta.ficha(req.actor!, id(req)))
+    privado.get(`${T}/ninos/:id/registros`, async (req) => terapeuta.registros(req.actor!, id(req)))
+    privado.get(`${T}/ninos/:id/historial`, async (req) => terapeuta.historial(req.actor!, id(req)))
+    privado.get(`${T}/ninos/:id/fuentes`, async (req) => terapeuta.fuentesDisponibles(req.actor!, id(req)))
+    privado.post(`${T}/ninos/:id/limite`, async (req, reply) => {
+      await terapeuta.cambiarLimite(req.actor!, id(req), cuerpoLimite.parse(req.body).limite)
+      return reply.status(204).send()
+    })
+    privado.post(`${T}/ninos/:id/sesiones`, async (req, reply) =>
+      reply.status(201).send(await terapeuta.registrarSesion(req.actor!, id(req), cuerpoSesion.parse(req.body))),
+    )
+    privado.post(`${T}/ninos/:id/propuestas`, async (req, reply) =>
+      reply.status(201).send(await terapeuta.pedirPropuesta(req.actor!, id(req), cuerpoPropuesta.parse(req.body))),
+    )
+    privado.get(`${T}/propuestas/:id`, async (req) => terapeuta.propuesta(req.actor!, id(req)))
+    privado.post(`${T}/propuestas/:id/aprobar`, async (req) => terapeuta.aprobarPropuesta(req.actor!, id(req)))
+    privado.post(`${T}/propuestas/:id/rechazar`, async (req, reply) => {
+      await terapeuta.rechazarPropuesta(req.actor!, id(req), cuerpoRechazo.parse(req.body))
+      return reply.status(204).send()
+    })
+    privado.get(`${T}/traducciones/:id`, async (req) => terapeuta.traduccion(req.actor!, id(req)))
+    privado.post(`${T}/traducciones/:id/aprobar`, async (req) => terapeuta.aprobarTraduccion(req.actor!, id(req)))
+    privado.post(`${T}/traducciones/:id/editar`, async (req, reply) => {
+      await terapeuta.editarTraduccion(req.actor!, id(req), cuerpoTraduccion.parse(req.body))
+      return reply.status(204).send()
+    })
+    privado.post(`${T}/traducciones/:id/otra-version`, async (req, reply) => {
+      await terapeuta.otraVersionTraduccion(req.actor!, id(req))
+      return reply.status(204).send()
+    })
+    privado.get(`${T}/orientaciones/:id`, async (req) => terapeuta.orientacion(req.actor!, id(req)))
+    privado.post(`${T}/orientaciones/:id/aprobar`, async (req, reply) => {
+      await terapeuta.aprobarOrientacion(req.actor!, id(req))
+      return reply.status(204).send()
+    })
+    privado.post(`${T}/orientaciones/:id/editar`, async (req, reply) => {
+      await terapeuta.editarOrientacion(req.actor!, id(req), cuerpoOrientacion.parse(req.body))
+      return reply.status(204).send()
+    })
+    privado.post(`${T}/orientaciones/:id/otra-version`, async (req, reply) => {
+      await terapeuta.otraVersionOrientacion(req.actor!, id(req))
+      return reply.status(204).send()
+    })
+    privado.get(`${T}/alertas`, async (req) => terapeuta.alertas(req.actor!))
+    privado.get(`${T}/alertas/:id`, async (req) => terapeuta.alerta(req.actor!, id(req)))
+    privado.post(`${T}/alertas/:id/resolver`, async (req, reply) => {
+      await terapeuta.resolverAlerta(req.actor!, id(req), cuerpoAlerta.parse(req.body).accion)
+      return reply.status(204).send()
+    })
+
+    privado.get(`${T}/cuenta`, async (req) => terapeuta.cuenta(req.actor!))
+    privado.post(`${T}/notificaciones`, async (req, reply) => {
+      await terapeuta.guardarNotificaciones(req.actor!, cuerpoNotifTerapeuta.parse(req.body))
+      return reply.status(204).send()
+    })
+
+    // D01–D08 · Docente: solo la orientación para el aula aprobada y sus propias observaciones.
+    const D = '/api/docente'
+    privado.get(`${D}/estudiantes`, async (req) => docente.estudiantes(req.actor!))
+    privado.get(`${D}/estudiantes/:id`, async (req) => docente.estudiante(req.actor!, id(req)))
+    privado.post(`${D}/estudiantes/:id/observaciones`, async (req, reply) =>
+      reply.status(201).send(await docente.registrarObservacion(req.actor!, id(req), cuerpoObservacion.parse(req.body))),
+    )
+    privado.get(`${D}/observaciones`, async (req) => docente.observaciones(req.actor!))
+    privado.get(`${D}/cuenta`, async (req) => docente.cuenta(req.actor!))
+    privado.post(`${D}/notificaciones`, async (req, reply) => {
+      await docente.guardarNotificaciones(req.actor!, cuerpoNotifDocente.parse(req.body))
+      return reply.status(204).send()
+    })
+
+    // E01–E07 · Salud: evolución integral e indicaciones revisadas por el Orquestador (HU08).
+    const S = '/api/salud'
+    privado.get(`${S}/pacientes`, async (req) => salud.pacientes(req.actor!))
+    privado.get(`${S}/pacientes/:id/evolucion`, async (req) => salud.evolucion(req.actor!, id(req), consultaEvolucion.parse(req.query).periodo))
+    privado.post(`${S}/pacientes/:id/indicaciones`, async (req, reply) =>
+      reply.status(201).send(await salud.registrarIndicacion(req.actor!, id(req), cuerpoIndicacion.parse(req.body))),
+    )
+    privado.get(`${S}/indicaciones`, async (req) => salud.indicaciones(req.actor!))
+    privado.get(`${S}/cuenta`, async (req) => salud.cuenta(req.actor!))
+    privado.post(`${S}/notificaciones`, async (req, reply) => {
+      await salud.guardarNotificaciones(req.actor!, cuerpoNotifSalud.parse(req.body))
+      return reply.status(204).send()
+    })
+  })
+
+  return app
+}

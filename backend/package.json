@@ -1,0 +1,40 @@
+{
+  "name": "neurored-backend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "API de NeuroRed: identidad, permisos por vínculo y consentimiento, y servicios por perfil.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "node --import tsx src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run test/unit",
+    "test:int": "vitest run test/int --no-file-parallelism",
+    "db:migrate": "tsx scripts/migrar.ts",
+    "db:seed": "tsx scripts/semilla.ts",
+    "db:reset": "tsx scripts/migrar.ts --reset && tsx scripts/semilla.ts",
+    "db:local": "tsx scripts/pg-local.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/helmet": "^13.2.1",
+    "@fastify/rate-limit": "^11.3.0",
+    "argon2": "^0.45.2",
+    "dotenv": "^18.0.10",
+    "fastify": "^5.12.8",
+    "jose": "^6.3.0",
+    "otpauth": "^9.6.0",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

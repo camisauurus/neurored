@@ -1,0 +1,75 @@
+@import '@fontsource-variable/inter';
+@import 'tailwindcss';
+
+/*
+ * Tokens de diseño de NeuroRed.
+ * Fuente: Figma "NeuroRed" (página Vistas) y guía de estilo del Informe 2.
+ * Contrastes sobre blanco: primary 6,8:1 · ink 14,8:1 · muted 6,5:1 (WCAG 2.2 AA).
+ */
+@theme {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+
+  /* Marca */
+  --color-primary: #2e5e8c;
+  --color-primary-strong: #1f4e79; /* textos de enlace y etiquetas sobre fondos claros */
+  --color-primary-soft: #e8eff6; /* tarjetas destacadas, chips, botón secundario */
+  --color-docente: #5a4a8a;
+  --color-salud: #1d6f73;
+
+  /* Texto y superficies */
+  --color-ink: #1f2933;
+  --color-muted: #52606d;
+  --color-subtle: #7b8794; /* placeholders */
+  --color-canvas: #f3f5f9; /* fondo de la app */
+  --color-line: #d9dee4;
+  --color-track: #e4e7eb;
+  --color-field: #d5dce4; /* borde de los campos (A01) */
+  --color-divider: #e6eaf0; /* separador fino (A01) */
+
+  /* Resultados y estados (el color nunca va solo: siempre con texto) */
+  --color-success: #2f855a;
+  --color-success-strong: #276749;
+  --color-success-soft: #e3f2e9;
+  --color-warning: #c05621;
+  --color-pending: #8a5a00;
+  --color-pending-soft: #fff4d6;
+  --color-danger: #b42318;
+  --color-danger-soft: #fdecea;
+  --color-neutral: #52606d;
+
+  --radius-card: 20px;
+  --radius-control: 16px;
+}
+
+/*
+ * Color de acento por perfil (Figma D, E y F): la estructura y los componentes usan
+ * siempre "primary", y cada perfil lo cambia aquí. Contraste sobre blanco: docente
+ * 8,4:1 · salud 6,0:1 · administración 8,9:1.
+ */
+[data-tema='docente'] {
+  --color-primary: #5a4a8a;
+  --color-primary-strong: #3f3366;
+  --color-primary-soft: #efebf7;
+}
+[data-tema='salud'] {
+  --color-primary: #1d6f73;
+  --color-primary-strong: #14514f;
+  --color-primary-soft: #e2f1f1;
+}
+[data-tema='admin'] {
+  --color-primary: #334e68;
+  --color-primary-strong: #243b53;
+  --color-primary-soft: #e8edf2;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-canvas font-sans text-ink antialiased;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-primary;
+  }
+}

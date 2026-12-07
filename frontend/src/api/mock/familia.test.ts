@@ -1,0 +1,103 @@
+import { registroTareaSchema } from '@/features/familia/esquemas'
+import { hoyISO } from '@/lib/fechas'
+import * as familia from './familia'
+import { leer, reiniciarDatos } from './store'
+
+function entrarComo(usuarioId: string) {
+  sessionStorage.setItem('neurored:sesion', JSON.stringify({ usuarioId, verificado: true }))
+}
+
+describe('servicios de la familia (datos ficticios)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    reiniciarDatos()
+    entrarComo('u-cuidadora-marcela')
+  })
+  afterEach(() => vi.useRealTimers())
+
+  async function esperar<T>(p: Promise<T>): Promise<T> {
+    p.catch(() => {})
+    await vi.runAllTimersAsync()
+    return p
+  }
+
+  it('el inicio trae la tarea de hoy, el informe aprobado y sus términos', async () => {
+    const r = await esperar(familia.inicio())
+    expect(r.tareaHoy?.id).toBe('t-pausa')
+    expect(r.informe?.estado).toBe('aprobada')
+    expect(r.terminosInforme.map((t) => t.termino)).toContain('Regulación')
+    expect(r.vacio).toBe(false)
+  })
+
+  it('registrar la tarea de hoy la saca de "Hoy" y suma la semana', async () => {
+    const antes = await esperar(familia.tareas())
+    expect(antes.hoy.map((t) => t.id)).toEqual(['t-pausa'])
+    expect(antes.usadasSemana).toBe(2)
+
+    const g = await esperar(familia.registrarTarea('t-pausa', { resultado: 'funciono', observacion: ' Saltó como canguro ' }))
+    expect(g.registro.observacion).toBe('Saltó como canguro')
+    expect(g.diasRegistrados).toBe(2)
+    expect(g.diasPorSemana).toBe(3)
+
+    const despues = await esperar(familia.tareas())
+    expect(despues.hoy).toHaveLength(0)
+    expect(despues.usadasSemana).toBe(3)
+    expect(leer().registros.find((r) => r.id === g.registro.id)?.vistoPorTerapeuta).toBe(false)
+  })
+
+  it('cambiar la respuesta del mismo día reemplaza el registro, no lo duplica', async () => {
+    await esperar(familia.registrarTarea('t-pausa', { resultado: 'no_pude' }))
+    await esperar(familia.registrarTarea('t-pausa', { resultado: 'funciono' }))
+    const deHoy = leer().registros.filter((r) => r.tareaId === 't-pausa' && r.fecha === hoyISO())
+    expect(deHoy).toHaveLength(1)
+    expect(deHoy[0].resultado).toBe('funciono')
+  })
+
+  it('sin conexión, registrar falla con "sin_conexion" (B09)', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    await expect(esperar(familia.registrarTarea('t-pausa', { resultado: 'funciono' }))).rejects.toMatchObject({
+      codigo: 'sin_conexion',
+    })
+    online.mockRestore()
+  })
+
+  it('otro perfil no puede leer las tareas de la familia (deny by default)', async () => {
+    entrarComo('u-docente-rodrigo')
+    await expect(esperar(familia.tareas())).rejects.toMatchObject({ codigo: 'sin_permiso' })
+  })
+
+  it('una tarea que no existe responde igual que una ajena: sin permiso', async () => {
+    await expect(esperar(familia.tarea('t-de-otra-familia'))).rejects.toMatchObject({ codigo: 'sin_permiso' })
+  })
+
+  it('revocar un permiso lo deja sin efecto y avisa a la terapeuta', async () => {
+    const p = await esperar(familia.revocarPermiso('c2'))
+    expect(p.vigente).toBe(false)
+    expect(p.revocadoEn).not.toBeNull()
+    expect(leer().alertas.some((a) => a.titulo === 'La familia revocó un permiso')).toBe(true)
+
+    const de_nuevo = await esperar(familia.autorizarPermiso('c2'))
+    expect(de_nuevo.vigente).toBe(true)
+  })
+
+  it('el permiso de la terapeuta tratante no se revoca desde la cuenta de la familia', async () => {
+    await expect(esperar(familia.revocarPermiso('c1'))).rejects.toMatchObject({ codigo: 'sin_permiso' })
+  })
+
+  it('pedir ayuda urgente crea una sola alerta aunque se abra dos veces', async () => {
+    await esperar(familia.pedirAyudaUrgente())
+    await esperar(familia.pedirAyudaUrgente())
+    expect(leer().alertas.filter((a) => a.origen === 'familia_urgencia' && a.urgente)).toHaveLength(1)
+  })
+})
+
+describe('esquema del registro de tarea', () => {
+  it('acepta un resultado sin comentario y quita los espacios', () => {
+    expect(registroTareaSchema.parse({ resultado: 'no_pude', observacion: '   ' })).toEqual({ resultado: 'no_pude' })
+  })
+
+  it('rechaza un resultado desconocido y un comentario de más de 280 caracteres', () => {
+    expect(registroTareaSchema.safeParse({ resultado: 'quizas' }).success).toBe(false)
+    expect(registroTareaSchema.safeParse({ resultado: 'funciono', observacion: 'a'.repeat(281) }).success).toBe(false)
+  })
+})

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="170" viewBox="0 0 320 170" fill="none">
+  <!-- Ilustración provisoria de la cápsula (B13, B14), con los colores del Figma.
+       Reemplazar por la exportación del Figma cuando el conector vuelva a estar disponible. -->
+  <rect width="320" height="170" fill="#E8EFF6"/>
+  <circle cx="254" cy="48" r="22" fill="#E9C46A"/>
+  <path d="M0 128C52 102 108 100 160 116C212 132 262 120 320 98V170H0Z" fill="#C9D7E6"/>
+  <path d="M0 150C70 128 140 132 200 144C250 154 290 148 320 140V170H0Z" fill="#9DB4CE"/>
+  <g stroke="#2E5E8C" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M60 58H82M56 72H80M60 86H82"/>
+    <path d="M118 66L118 104"/>
+    <path d="M118 74L96 86M118 74L142 60"/>
+    <path d="M118 104L102 126M118 104L134 124"/>
+  </g>
+  <circle cx="118" cy="50" r="11" fill="#2E5E8C"/>
+</svg>
