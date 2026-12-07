@@ -11,7 +11,7 @@ import {
   type TipoFuente,
 } from '../agentes/analista.ts'
 import { auditar } from '../auditoria/auditoria.ts'
-import { fechaHoraLocal, hoyLocal } from '../auth/usuarios.ts'
+import { aDto, fechaHoraLocal, hoyLocal, usuarioPorId } from '../auth/usuarios.ts'
 import type { NinoDto } from '../familia/permisos.ts'
 import {
   alertaDto,
@@ -54,6 +54,11 @@ export const MOTIVOS_RECHAZO = {
 } as const
 export type MotivoRechazo = keyof typeof MOTIVOS_RECHAZO
 export type AccionAlerta = 'ajustar' | 'publicar' | 'revisada'
+export interface Notificaciones {
+  propuestas: boolean
+  alertas: boolean
+  registros: boolean
+}
 const RESOLUCION: Record<AccionAlerta, string> = {
   ajustar: 'Se pidió una propuesta para ajustar la estrategia.',
   publicar: 'No hay conflicto: la indicación se publicó a la familia.',
@@ -816,6 +821,32 @@ export function crearServicioTerapeuta(pool: Pool, analista: AgenteAnalista, tra
         }
         await evento(c, planId, yo.nombre, a.conflicto ? 'Revisó una alerta de conflicto' : 'Revisó una alerta', RESOLUCION[accion])
         await auditar(c, { actorId: actor.id, accion: 'alerta.resolver', ninoId: nino.id, recurso: `alerta:${id}`, detalle: { accion } })
+      }),
+
+    // ---------- Mi cuenta (C20) ----------
+    cuenta: (actor: Actor) =>
+      como(actor, async (c) => {
+        await exigirTerapeuta(c, actor, 'terapeuta.cuenta')
+        const usuario = aDto((await usuarioPorId(c, actor.id))!)
+        const r = await c.query<{ datos: Record<string, unknown> }>('SELECT datos FROM preferencia_notificacion WHERE usuario_id = $1', [actor.id])
+        const d = r.rows[0]?.datos ?? {}
+        const valor = (k: keyof Notificaciones) => (typeof d[k] === 'boolean' ? (d[k] as boolean) : true)
+        return {
+          usuario,
+          disciplinaNombre: usuario.disciplina ? (DISCIPLINAS[usuario.disciplina]?.nombre ?? null) : null,
+          notificaciones: { propuestas: valor('propuestas'), alertas: valor('alertas'), registros: valor('registros') },
+        }
+      }),
+
+    guardarNotificaciones: (actor: Actor, n: Notificaciones) =>
+      como(actor, async (c) => {
+        await exigirTerapeuta(c, actor, 'terapeuta.notificaciones')
+        await c.query(
+          `INSERT INTO preferencia_notificacion (usuario_id, datos) VALUES ($1, $2)
+           ON CONFLICT (usuario_id) DO UPDATE SET datos = preferencia_notificacion.datos || EXCLUDED.datos, actualizado_en = now()`,
+          [actor.id, JSON.stringify(n)],
+        )
+        await auditar(c, { actorId: actor.id, accion: 'preferencias.guardar', detalle: { ...n } })
       }),
   }
 }

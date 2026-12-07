@@ -218,7 +218,7 @@ describe('PS-01 · control de acceso cruzado (rol + vínculo + consentimiento)',
     expect(await planesVisibles('docente-rodrigo')).toContain('NR-0142')
     const r = await post(`/api/familia/permisos/${escuela}/revocar`, undefined, conToken(token))
     expect(r.statusCode).toBe(200)
-    expect(r.json()).toMatchObject({ vigente: false, revocadoEn: expect.any(String) })
+    expect(r.json()).toMatchObject({ vigente: false, revocadoEn: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/) }) // hora de Chile, como espera el frontend
     expect(await planesVisibles('docente-rodrigo')).toEqual(['NR-0119'])
 
     const alerta = await pool.query("SELECT titulo FROM alerta WHERE origen = 'familia_permiso' ORDER BY creada_en DESC LIMIT 1")

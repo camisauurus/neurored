@@ -248,3 +248,19 @@ describe('acceso cruzado (PS-01)', () => {
     expect(r.json().error).toBe('sesion_expirada')
   })
 })
+
+describe('mi cuenta (C20)', () => {
+  it('muestra la disciplina y guarda los avisos', async () => {
+    const r = await get('daniela', `${T}/cuenta`)
+    expect(r.statusCode, r.body).toBe(200)
+    expect(r.json()).toMatchObject({
+      usuario: { email: 'daniela@neurored.test', rol: 'terapeuta' },
+      disciplinaNombre: 'Terapia ocupacional',
+      notificaciones: { propuestas: true, alertas: true, registros: true },
+    })
+    expect((await post('daniela', `${T}/notificaciones`, { propuestas: false, alertas: true, registros: false })).statusCode).toBe(204)
+    expect((await get('daniela', `${T}/cuenta`)).json().notificaciones).toEqual({ propuestas: false, alertas: true, registros: false })
+    expect((await post('daniela', `${T}/notificaciones`, { propuestas: false })).statusCode).toBe(400)
+    expect((await get('rodrigo', `${T}/cuenta`)).statusCode).toBe(403)
+  })
+})

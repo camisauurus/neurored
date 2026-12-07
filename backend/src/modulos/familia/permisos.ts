@@ -3,6 +3,7 @@ import { ApiError } from '../../errores.ts'
 import { exigirAccesoNino, registrarDenegacion, type Actor } from '../acceso/repositorio.ts'
 import { puedeGestionarConsentimientos } from '../acceso/politica.ts'
 import { auditar } from '../auditoria/auditoria.ts'
+import { fechaHoraLocal } from '../auth/usuarios.ts'
 
 /**
  * HU09 · Consentimientos que administra el representante legal (B20–B23).
@@ -54,8 +55,8 @@ function aPermiso(f: FilaPermiso): PermisoDto {
     persona,
     alcance: f.alcance,
     vigente: !!f.otorgado_en && !f.revocado_en,
-    otorgadoEn: f.otorgado_en?.toISOString() ?? null,
-    revocadoEn: f.revocado_en?.toISOString() ?? null,
+    otorgadoEn: f.otorgado_en ? fechaHoraLocal(f.otorgado_en) : null,
+    revocadoEn: f.revocado_en ? fechaHoraLocal(f.revocado_en) : null,
   }
   if (f.vigente_hasta) p.vigenteHasta = f.vigente_hasta
   return p

@@ -23,5 +23,7 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  // Pruebas que usan Node (contrato con la API real): tienen su propio tsconfig.node-tests.json.
+  "exclude": ["src/**/*.node.test.ts"]
 }

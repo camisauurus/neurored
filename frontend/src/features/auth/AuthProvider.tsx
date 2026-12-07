@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { api } from '@/api/client'
+import { api, usarMocks } from '@/api/client'
 import { leer } from '@/api/mock/store'
 import type { Usuario } from '@/api/types'
 import { AuthContext } from './useAuth'
 
 /**
- * Sesión del usuario. En modo de datos ficticios vive en sessionStorage; con la
- * API real se reemplaza por el token de acceso corto + cookie de renovación
- * HttpOnly que define el Informe 2 (el frontend nunca guarda tokens en storage).
+ * Sesión del usuario. En modo de datos ficticios vive en sessionStorage. Con la API real
+ * (`VITE_USE_MOCKS=false`) no se guarda nada en el navegador: el token de acceso corto vive en
+ * memoria (`api/http/cliente.ts`) y, al recargar, la cookie de renovación HttpOnly recupera la
+ * sesión (Informe 2). Mientras se comprueba, `cargando` es verdadero.
  */
 
 const KEY = 'neurored:sesion'
@@ -19,6 +20,7 @@ interface SesionGuardada {
 }
 
 function leerSesion(): { usuario: Usuario | null; pendiente: Usuario | null } {
+  if (!usarMocks) return { usuario: null, pendiente: null }
   try {
     const raw = sessionStorage.getItem(KEY)
     if (!raw) return { usuario: null, pendiente: null }
@@ -31,6 +33,7 @@ function leerSesion(): { usuario: Usuario | null; pendiente: Usuario | null } {
 }
 
 function guardarSesion(s: SesionGuardada | null) {
+  if (!usarMocks) return
   if (s) sessionStorage.setItem(KEY, JSON.stringify(s))
   else sessionStorage.removeItem(KEY)
 }
@@ -39,6 +42,22 @@ export function AuthProvider({ children, onInactividad }: { children: ReactNode;
   const [inicial] = useState(leerSesion)
   const [usuario, setUsuario] = useState<Usuario | null>(inicial.usuario)
   const [pendiente2Pasos, setPendiente] = useState<Usuario | null>(inicial.pendiente)
+  const [cargando, setCargando] = useState(!usarMocks)
+
+  // API real: al abrir la app, la cookie de renovación recupera la sesión.
+  useEffect(() => {
+    if (usarMocks) return
+    let vigente = true
+    api.auth
+      .restaurarSesion()
+      .then((u) => {
+        if (vigente && u) setUsuario(u)
+      })
+      .finally(() => vigente && setCargando(false))
+    return () => {
+      vigente = false
+    }
+  }, [])
 
   const iniciarSesion = useCallback(async (email: string, clave: string) => {
     const r = await api.auth.iniciarSesion(email, clave)
@@ -69,7 +88,18 @@ export function AuthProvider({ children, onInactividad }: { children: ReactNode;
     setUsuario(null)
     setPendiente(null)
     guardarSesion(null)
+    void api.auth.cerrarSesion()
   }, [])
+
+  // Si la sesión ya no se puede renovar (venció o se revocó), se vuelve a "Ingresar".
+  useEffect(
+    () =>
+      api.auth.alSesionExpirada(() => {
+        setUsuario(null)
+        setPendiente(null)
+      }),
+    [],
+  )
 
   // Cierre por inactividad (RNF02): cualquier interacción reinicia el contador.
   useEffect(() => {
@@ -93,8 +123,8 @@ export function AuthProvider({ children, onInactividad }: { children: ReactNode;
   }, [usuario, cerrarSesion, onInactividad])
 
   const value = useMemo(
-    () => ({ usuario, pendiente2Pasos, iniciarSesion, verificarCodigo, cerrarSesion }),
-    [usuario, pendiente2Pasos, iniciarSesion, verificarCodigo, cerrarSesion],
+    () => ({ usuario, pendiente2Pasos, cargando, iniciarSesion, verificarCodigo, cerrarSesion }),
+    [usuario, pendiente2Pasos, cargando, iniciarSesion, verificarCodigo, cerrarSesion],
   )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

@@ -62,3 +62,15 @@ export async function solicitarRecuperacion(_email: string): Promise<void> {
   // Siempre responde igual, exista o no el correo.
   await latencia(null, 500)
 }
+
+// Con datos ficticios la sesión vive en sessionStorage y la maneja AuthProvider: estas funciones
+// existen para que los datos ficticios y la API real tengan la misma forma.
+export async function restaurarSesion(): Promise<Usuario | null> {
+  return null
+}
+
+export async function cerrarSesion(): Promise<void> {}
+
+export function alSesionExpirada(_cb: () => void): () => void {
+  return () => {}
+}

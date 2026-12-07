@@ -74,6 +74,7 @@ Los mismos del frontend (`marcela@`, `daniela@`, `rodrigo@`, `soto@`, `admin@neu
 | `GET /api/terapeuta/propuestas/:id` · `POST …/aprobar` · `POST …/rechazar` | Terapeuta | Aprobar crea la traducción para la familia y, si hay docente con permiso, la orientación del aula (C11–C12) |
 | `GET /api/terapeuta/traducciones/:id` · `POST …/aprobar` · `…/editar` · `…/otra-version` | Terapeuta | Aprobar publica a la familia y crea la tarea para la casa (C13–C15) |
 | `GET /api/terapeuta/orientaciones/:id` · `POST …/aprobar` · `…/editar` · `…/otra-version` | Terapeuta | Orientación para el aula: el docente solo la ve después de aprobarse (C16) |
+| `GET /api/terapeuta/cuenta` · `POST /api/terapeuta/notificaciones` | Terapeuta | Cuenta, disciplina y avisos de propuestas, alertas y registros (C20) |
 | `GET /api/terapeuta/alertas` · `GET …/:id` · `POST …/:id/resolver` | Terapeuta | Alertas y conflictos del Orquestador: ajustar, publicar o marcar revisada (C17–C18) |
 | `GET /api/docente/estudiantes` | Docente | Estudiantes con vínculo; con la autorización vencida o revocada, solo el nombre (D01, D06) |
 | `GET /api/docente/estudiantes/:id` | Docente | Orientación vigente para el aula; abrirla la marca como vista (D02) |
@@ -107,7 +108,7 @@ El frontend llama a `/api/...` en el mismo origen: en desarrollo, el proxy de Vi
 
 ## Pendiente (siguientes sprints)
 
-- Servicios de familia (tareas, informes) y administración, y cuenta y notificaciones de la terapeuta, con los mismos contratos que los mocks del frontend.
+- Servicios de familia (tareas, informes) y administración, con los mismos contratos que los mocks del frontend.
 - Búsqueda semántica (RAG) de los agentes y la tabla `fragmento` con pgvector (`003_vectores.sql` se omite si la extensión no está instalada).
 - Alta de 2 pasos para cuentas nuevas (código QR) y recuperación de clave por correo.
 - Cifrado por campo (AES-256-GCM) de diagnósticos y medicación.

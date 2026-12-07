@@ -76,6 +76,7 @@ const cuerpoIndicacion = z.object({
 })
 const consultaEvolucion = z.object({ periodo: z.enum(PERIODOS).default('30') })
 const cuerpoNotifSalud = z.object({ revision: z.boolean() })
+const cuerpoNotifTerapeuta = z.object({ propuestas: z.boolean(), alertas: z.boolean(), registros: z.boolean() })
 
 export interface OpcionesApp {
   /** Peticiones por minuto e IP a las rutas de autenticación (10 por omisión). */
@@ -280,6 +281,12 @@ export function construirApp(
     privado.get(`${T}/alertas/:id`, async (req) => terapeuta.alerta(req.actor!, id(req)))
     privado.post(`${T}/alertas/:id/resolver`, async (req, reply) => {
       await terapeuta.resolverAlerta(req.actor!, id(req), cuerpoAlerta.parse(req.body).accion)
+      return reply.status(204).send()
+    })
+
+    privado.get(`${T}/cuenta`, async (req) => terapeuta.cuenta(req.actor!))
+    privado.post(`${T}/notificaciones`, async (req, reply) => {
+      await terapeuta.guardarNotificaciones(req.actor!, cuerpoNotifTerapeuta.parse(req.body))
       return reply.status(204).send()
     })
 

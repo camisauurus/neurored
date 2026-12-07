@@ -1,0 +1,126 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../errors'
+import * as auth from './auth'
+import { alSesionExpirada, fijarToken, get, hayToken, post, usarFetch } from './cliente'
+import { familia } from './familia'
+
+/** Servidor falso: cada ruta responde lo que diga la prueba y se anotan las peticiones. */
+function servidor(rutas: Record<string, (init: RequestInit) => Response | Promise<Response>>) {
+  const llamadas: { ruta: string; init: RequestInit }[] = []
+  usarFetch((async (url: string, init: RequestInit) => {
+    llamadas.push({ ruta: url, init })
+    const r = rutas[`${init.method} ${url}`]
+    if (!r) return Response.json({ error: 'no_encontrado' }, { status: 404 })
+    return r(init)
+  }) as typeof fetch)
+  return llamadas
+}
+
+const json = (cuerpo: unknown, status = 200) => Response.json(cuerpo, { status })
+const usuario = { id: 'u1', rol: 'terapeuta', nombre: 'Daniela M.' }
+
+afterEach(() => fijarToken(null))
+
+describe('cliente HTTP', () => {
+  it('envía el token en memoria y JSON', async () => {
+    const llamadas = servidor({ 'POST /api/terapeuta/ninos/a%2Fb/limite': () => new Response(null, { status: 204 }) })
+    fijarToken('tok-1')
+    await post('/api/terapeuta/ninos/a%2Fb/limite', { limite: 2 })
+    const h = llamadas[0]!.init.headers as Record<string, string>
+    expect(h.authorization).toBe('Bearer tok-1')
+    expect(h['content-type']).toBe('application/json')
+    expect(llamadas[0]!.init.body).toBe('{"limite":2}')
+    expect(llamadas[0]!.init.credentials).toBe('same-origin')
+  })
+
+  it('con la sesión expirada renueva una vez y reintenta', async () => {
+    let n = 0
+    const llamadas = servidor({
+      'GET /api/terapeuta/ninos': (init) =>
+        (init.headers as Record<string, string>).authorization === 'Bearer nuevo' ? json([{ id: 'n1' }]) : json({ error: 'sesion_expirada' }, 401),
+      'POST /api/auth/renovar': () => (n++, json({ accessToken: 'nuevo', usuario })),
+    })
+    fijarToken('viejo')
+    // Dos peticiones a la vez comparten la misma renovación.
+    const [a, b] = await Promise.all([get('/api/terapeuta/ninos'), get('/api/terapeuta/ninos')])
+    expect(a).toEqual([{ id: 'n1' }])
+    expect(b).toEqual([{ id: 'n1' }])
+    expect(n).toBe(1)
+    expect(llamadas.filter((l) => l.ruta === '/api/auth/renovar')).toHaveLength(1)
+  })
+
+  it('si no se puede renovar, avisa a la sesión', async () => {
+    servidor({
+      'GET /api/docente/estudiantes': () => json({ error: 'sesion_expirada' }, 401),
+      'POST /api/auth/renovar': () => json({ error: 'sesion_expirada' }, 401),
+    })
+    const aviso = vi.fn()
+    const dejar = alSesionExpirada(aviso)
+    fijarToken('viejo')
+    await expect(get('/api/docente/estudiantes')).rejects.toBeInstanceOf(ApiError)
+    expect(aviso).toHaveBeenCalledOnce()
+    expect(hayToken()).toBe(false)
+    dejar()
+  })
+
+  it('traduce los errores del backend a los códigos de la interfaz', async () => {
+    servidor({
+      'GET /a': () => json({ error: 'sin_permiso', seguimiento: 's-1' }, 403),
+      'GET /b': () => json({ error: 'ya_decidida', seguimiento: 's-2' }, 409),
+      'GET /c': () => new Response('<html>', { status: 502 }),
+    })
+    await expect(get('/a')).rejects.toMatchObject({ codigo: 'sin_permiso', detalle: { seguimiento: 's-1' } })
+    await expect(get('/b')).rejects.toMatchObject({ codigo: 'desconocido', message: 'ya_decidida', detalle: { codigo: 'ya_decidida' } })
+    await expect(get('/c')).rejects.toMatchObject({ codigo: 'desconocido', detalle: { codigo: 'http_502' } })
+  })
+
+  it('sin red es "sin conexión" y cancelar es "cancelado"', async () => {
+    usarFetch((async (_: string, init: RequestInit) => {
+      if (init.signal?.aborted) throw new DOMException('abortado', 'AbortError')
+      throw new TypeError('Failed to fetch')
+    }) as typeof fetch)
+    await expect(get('/x')).rejects.toMatchObject({ codigo: 'sin_conexion' })
+    const c = new AbortController()
+    c.abort()
+    await expect(get('/x', c.signal)).rejects.toMatchObject({ codigo: 'cancelado' })
+  })
+})
+
+describe('inicio de sesión por HTTP', () => {
+  it('con 2 pasos, el token llega recién al verificar el código', async () => {
+    servidor({
+      'POST /api/auth/ingresar': () => json({ usuario, requiere2Pasos: true }),
+      'POST /api/auth/verificar': () => json({ usuario, requiere2Pasos: false, accessToken: 'tok' }),
+    })
+    expect(await auth.iniciarSesion(' daniela@neurored.test ', 'clave')).toEqual({ usuario, requiere2Pasos: true })
+    expect(hayToken()).toBe(false)
+    await auth.verificarCodigo('123456')
+    expect(hayToken()).toBe(true)
+  })
+
+  it('clave incorrecta conserva los intentos restantes', async () => {
+    servidor({ 'POST /api/auth/ingresar': () => json({ error: 'credenciales_invalidas', detalle: { restantes: 3 } }, 401) })
+    await expect(auth.iniciarSesion('x@y.cl', 'mal')).rejects.toMatchObject({ codigo: 'credenciales_invalidas', detalle: { restantes: 3 } })
+  })
+
+  it('al abrir la app recupera la sesión con la cookie, o no hay sesión', async () => {
+    servidor({ 'POST /api/auth/renovar': () => json({ accessToken: 'tok', usuario }), 'GET /api/yo': () => json(usuario) })
+    expect(await auth.restaurarSesion()).toEqual(usuario)
+    servidor({ 'POST /api/auth/renovar': () => json({ error: 'sesion_expirada' }, 401) })
+    expect(await auth.restaurarSesion()).toBeNull()
+  })
+
+  it('salir borra el token aunque la API no responda', async () => {
+    servidor({})
+    fijarToken('tok')
+    await auth.cerrarSesion()
+    expect(hayToken()).toBe(false)
+  })
+})
+
+describe('servicios que la API aún no ofrece', () => {
+  it('responden "no disponible" en vez de inventar datos', async () => {
+    servidor({})
+    await expect(familia.inicio()).rejects.toMatchObject({ codigo: 'desconocido', message: 'no_disponible_en_la_api', detalle: { servicio: 'familia.inicio' } })
+  })
+})

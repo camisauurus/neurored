@@ -6,6 +6,8 @@ export interface AuthState {
   usuario: Usuario | null
   /** Usuario que ingresó su clave y espera el código de 2 pasos. */
   pendiente2Pasos: Usuario | null
+  /** Con la API real, mientras se comprueba si la cookie de renovación recupera la sesión. */
+  cargando: boolean
   iniciarSesion: (email: string, clave: string) => Promise<{ requiere2Pasos: boolean; usuario: Usuario }>
   verificarCodigo: (codigo: string) => Promise<Usuario>
   cerrarSesion: () => void

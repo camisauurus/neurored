@@ -9,8 +9,9 @@ import { ROLES } from './roles'
  * rol, vínculo y consentimiento en cada ruta: esto solo ordena la interfaz.
  */
 export function RequireRole({ rol }: { rol: Rol }) {
-  const { usuario } = useAuth()
+  const { usuario, cargando } = useAuth()
   const location = useLocation()
+  if (cargando) return null
   if (!usuario) return <Navigate to="/ingresar" replace state={{ desde: location.pathname }} />
   if (usuario.rol !== rol) return <Navigate to="/sin-permiso" replace />
   return <Outlet />
@@ -18,6 +19,7 @@ export function RequireRole({ rol }: { rol: Rol }) {
 
 /** "/" lleva a cada perfil directo a su panel. */
 export function HomeRedirect() {
-  const { usuario } = useAuth()
+  const { usuario, cargando } = useAuth()
+  if (cargando) return null
   return <Navigate to={usuario ? ROLES[usuario.rol].base : '/ingresar'} replace />
 }

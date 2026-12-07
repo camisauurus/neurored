@@ -54,11 +54,16 @@ Las pantallas solo usan el objeto `api` de `src/api/client.ts`. Hoy responde con
 - denegar por defecto;
 - datos agregados con grupos de 5 o más.
 
-Para usar la API de Node.js:
-1. Implemente los mismos servicios en `src/api/http/`.
-2. Inicie la app con `VITE_USE_MOCKS=false`.
+Para usar la API de Node.js (`backend/`):
+1. Levante la API (`npm run dev` en `backend/`, puerto 3001). En desarrollo, Vite la sirve en el mismo origen con un proxy de `/api`, así la cookie de renovación `SameSite=Strict` funciona sin CORS.
+2. Inicie la app con `VITE_USE_MOCKS=false` (por ejemplo, en `frontend/.env.local`) y ábrala en `http://localhost:5173`: la API solo acepta cambios desde `FRONTEND_ORIGEN`. `VITE_API_URL` es opcional, para una API en otro origen.
 
-Con la API real, el token de acceso se guarda solo en memoria y nunca en `localStorage` ni en `sessionStorage`.
+Los servicios HTTP están en `src/api/http/` y tienen las mismas firmas que los ficticios (el compilador lo comprueba en `client.ts`). Con la API real:
+- el token de acceso se guarda solo en memoria, nunca en `localStorage` ni en `sessionStorage`; al recargar, la cookie de renovación (HttpOnly) recupera la sesión, y si ya no se puede renovar se vuelve a "Ingresar";
+- los errores del backend se traducen a los códigos de `src/api/errors.ts`; los que la interfaz no distingue llegan como "desconocido" con el código original y el de seguimiento en el detalle;
+- hoy responden la terapeuta, el docente, salud y los permisos de la familia. El resto de la familia, administración y la recuperación de clave aún no existen en la API y responden "no disponible" (error genérico en pantalla) en vez de datos inventados.
+
+**Prueba de contrato.** Con la API en marcha sobre una base recién sembrada (`npm run db:reset` en `backend/`), `NEURORED_API_URL=http://127.0.0.1:3001 npx vitest run src/api/http/contrato.node.test.ts` ingresa con cada perfil y compara campo por campo cada consulta de la API con la de los datos ficticios. Sin esa variable, la prueba se omite.
 
 ## Accesibilidad
 

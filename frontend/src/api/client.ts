@@ -1,3 +1,10 @@
+import * as httpAdmin from './http/admin'
+import * as httpAuth from './http/auth'
+import * as httpDocente from './http/docente'
+import * as httpFamilia from './http/familia'
+import * as httpSalud from './http/salud'
+import type { Servicios } from './http/servicios'
+import * as httpTerapeuta from './http/terapeuta'
 import * as mockAdmin from './mock/admin'
 import * as mockAuth from './mock/auth'
 import * as mockDocente from './mock/docente'
@@ -9,16 +16,21 @@ import * as mockTerapeuta from './mock/terapeuta'
  * Punto único de acceso a los datos. Las pantallas importan `api` y nunca saben
  * si hablan con los datos ficticios o con la API de Node.
  *
- * Para conectar el backend: implementar los mismos módulos en `./http/` y
- * elegirlos aquí cuando `VITE_USE_MOCKS` sea "false".
+ * Con `VITE_USE_MOCKS=false` responde la API real (`./http/`, ver backend/README). Los dos lados
+ * tienen las mismas firmas: el compilador lo comprueba con los tipos de abajo.
  */
-const usarMocks = import.meta.env.VITE_USE_MOCKS !== 'false'
+export const usarMocks = import.meta.env.VITE_USE_MOCKS !== 'false'
 
-if (!usarMocks) {
-  console.warn('VITE_USE_MOCKS=false, pero la API HTTP aún no está implementada; se usan datos ficticios.')
+interface Api {
+  auth: Servicios<typeof mockAuth> & Pick<typeof mockAuth, 'alSesionExpirada'>
+  familia: Servicios<typeof mockFamilia>
+  terapeuta: Servicios<typeof mockTerapeuta>
+  docente: Servicios<typeof mockDocente>
+  salud: Servicios<typeof mockSalud>
+  admin: Servicios<typeof mockAdmin>
 }
 
-export const api = {
+const mocks: Api = {
   auth: mockAuth,
   familia: mockFamilia,
   terapeuta: mockTerapeuta,
@@ -26,6 +38,17 @@ export const api = {
   salud: mockSalud,
   admin: mockAdmin,
 }
+
+const http: Api = {
+  auth: httpAuth,
+  familia: httpFamilia.familia,
+  terapeuta: httpTerapeuta,
+  docente: httpDocente,
+  salud: httpSalud,
+  admin: httpAdmin.admin,
+}
+
+export const api: Api = usarMocks ? mocks : http
 
 export type * from './mock/familia'
 export { LIMITE_TAREAS_SEMANA, MAX_DUDA, MAX_OBSERVACION } from './mock/familia'
