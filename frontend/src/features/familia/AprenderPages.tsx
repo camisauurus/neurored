@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { BookOpen, ChevronRight, Search } from 'lucide-react'
 import type { OpinionCapsula } from '@/api/types'
@@ -135,7 +135,11 @@ export function CapsulaPage() {
               </p>
             )}
           </fieldset>
-          <p className="mt-4 text-[12px] text-muted">Revisada por {data.revisadaPor}.</p>
+          <p className="mt-4 text-[12px] text-muted">
+            {/* La firma puede terminar en punto ("T.O. Daniela M."): no se agrega otro. */}
+            Revisada por {data.revisadaPor}
+            {data.revisadaPor.endsWith('.') ? '' : '.'}
+          </p>
         </article>
       )}
     </div>
@@ -152,7 +156,8 @@ const normalizar = (s: string) =>
 export function GlosarioPage() {
   const { data, isPending, error, refetch } = useGlosario()
   const [params, setParams] = useSearchParams()
-  const [q, setQ] = useState(params.get('q') ?? '')
+  // La búsqueda vive en la URL: así también la aplica el buscador del encabezado estando ya en esta página.
+  const q = params.get('q') ?? ''
   const lista = data?.guardados.filter((t) => normalizar(`${t.termino} ${t.corta}`).includes(normalizar(q.trim()))) ?? []
 
   return (
@@ -168,10 +173,7 @@ export function GlosarioPage() {
             id="buscar-glosario"
             type="search"
             value={q}
-            onChange={(e) => {
-              setQ(e.target.value)
-              setParams(e.target.value ? { q: e.target.value } : {}, { replace: true })
-            }}
+            onChange={(e) => setParams(e.target.value ? { q: e.target.value } : {}, { replace: true })}
             placeholder="Buscar una palabra"
             className="h-[52px] w-full rounded-control border-[1.2px] border-field bg-white pr-4 pl-12 text-[15px] placeholder:text-subtle focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
           />
