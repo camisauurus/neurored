@@ -61,7 +61,7 @@ Para usar la API de Node.js (`backend/`):
 Los servicios HTTP están en `src/api/http/` y tienen las mismas firmas que los ficticios (el compilador lo comprueba en `client.ts`). Con la API real:
 - el token de acceso se guarda solo en memoria, nunca en `localStorage` ni en `sessionStorage`; al recargar, la cookie de renovación (HttpOnly) recupera la sesión, y si ya no se puede renovar se vuelve a "Ingresar";
 - los errores del backend se traducen a los códigos de `src/api/errors.ts`; los que la interfaz no distingue llegan como "desconocido" con el código original y el de seguimiento en el detalle;
-- hoy responden la terapeuta, el docente, salud y los permisos de la familia. El resto de la familia, administración y la recuperación de clave aún no existen en la API y responden "no disponible" (error genérico en pantalla) en vez de datos inventados.
+- hoy responden la familia, la terapeuta, el docente y salud. Administración y la recuperación de clave aún no existen en la API y responden "no disponible" (error genérico en pantalla) en vez de datos inventados.
 
 **Prueba de contrato.** Con la API en marcha sobre una base recién sembrada (`npm run db:reset` en `backend/`), `NEURORED_API_URL=http://127.0.0.1:3001 npx vitest run src/api/http/contrato.node.test.ts` ingresa con cada perfil y compara campo por campo cada consulta de la API con la de los datos ficticios. Sin esa variable, la prueba se omite.
 

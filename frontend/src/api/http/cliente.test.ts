@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../errors'
 import * as auth from './auth'
 import { alSesionExpirada, fijarToken, get, hayToken, post, usarFetch } from './cliente'
-import { familia } from './familia'
+import { admin } from './admin'
 
 /** Servidor falso: cada ruta responde lo que diga la prueba y se anotan las peticiones. */
 function servidor(rutas: Record<string, (init: RequestInit) => Response | Promise<Response>>) {
@@ -121,6 +121,6 @@ describe('inicio de sesión por HTTP', () => {
 describe('servicios que la API aún no ofrece', () => {
   it('responden "no disponible" en vez de inventar datos', async () => {
     servidor({})
-    await expect(familia.inicio()).rejects.toMatchObject({ codigo: 'desconocido', message: 'no_disponible_en_la_api', detalle: { servicio: 'familia.inicio' } })
+    await expect(admin.impacto()).rejects.toMatchObject({ codigo: 'desconocido', message: 'no_disponible_en_la_api', detalle: { servicio: 'admin.impacto' } })
   })
 })

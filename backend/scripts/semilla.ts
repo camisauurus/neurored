@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import pg from 'pg'
 import { hashClave, normalizarCodigoRespaldo, sha256 } from '../src/modulos/auth/credenciales.ts'
+import { sembrarFamilia } from './semilla-familia.ts'
 import { sembrarTerapeuta } from './semilla-terapeuta.ts'
 
 /**
@@ -102,6 +103,8 @@ export interface Semilla {
   ninos: Record<string, string>
   /** Estrategias, objetivos, registros, tareas… por su clave del frontend ("e-pausas", "sal-1"). */
   terapeuta: Record<string, string>
+  /** Informe aprobado, tarea terminada… del lado de la familia ("inf-to-1", "t-rutina"). */
+  familia: Record<string, string>
 }
 
 export async function sembrar(url: string): Promise<Semilla> {
@@ -160,9 +163,10 @@ export async function sembrar(url: string): Promise<Semilla> {
     }
 
     const terapeuta = await sembrarTerapeuta(c, usuarios, ninos)
+    const familia = await sembrarFamilia(c, usuarios, ninos, terapeuta)
 
     await c.query('COMMIT')
-    return { usuarios, ninos, terapeuta }
+    return { usuarios, ninos, terapeuta, familia }
   } catch (e) {
     await c.query('ROLLBACK')
     throw e

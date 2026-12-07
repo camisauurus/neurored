@@ -11,6 +11,16 @@ import type { Actor } from './modulos/acceso/repositorio.ts'
 import { crearServicioAuth, SESION_MAX_HORAS, type SesionEmitida } from './modulos/auth/servicio.ts'
 import { DURACION_PRE_2_PASOS_S, verificarAcceso } from './modulos/auth/tokens.ts'
 import { crearServicioPermisos } from './modulos/familia/permisos.ts'
+import {
+  crearServicioFamilia,
+  MAX_DUDA,
+  MAX_OBSERVACION,
+  MINUTOS_SEMANA,
+  NIVELES,
+  OPINIONES,
+  RESULTADOS,
+  TEMAS_DUDA,
+} from './modulos/familia/servicio.ts'
 import { analistaSimulado, traductorSimulado, type AgenteAnalista, type AgenteTraductor } from './modulos/agentes/analista.ts'
 import { DISCIPLINAS } from './modulos/terapeuta/dto.ts'
 import {
@@ -77,6 +87,22 @@ const cuerpoIndicacion = z.object({
 const consultaEvolucion = z.object({ periodo: z.enum(PERIODOS).default('30') })
 const cuerpoNotifSalud = z.object({ revision: z.boolean() })
 const cuerpoNotifTerapeuta = z.object({ propuestas: z.boolean(), alertas: z.boolean(), registros: z.boolean() })
+// Glosario y cápsulas usan ids legibles ("regulacion", "cap-movimiento"), no uuid.
+const idContenido = z.object({ id: z.string().regex(/^[a-z0-9-]{2,40}$/) })
+const cuerpoRegistroTarea = z.object({
+  resultado: z.enum(RESULTADOS),
+  observacion: z.string().trim().max(MAX_OBSERVACION).optional(),
+  fecha: fechaDia.optional(),
+})
+const cuerpoOpinion = z.object({ opinion: z.enum(OPINIONES) })
+const cuerpoDuda = z.object({ tema: z.enum(TEMAS_DUDA), texto: z.string().trim().min(1).max(MAX_DUDA) })
+const cuerpoPerfilLectura = z.object({
+  nivel: z.enum(NIVELES),
+  conEjemplos: z.boolean(),
+  pasoAPaso: z.boolean(),
+  conImagenes: z.boolean(),
+  minutosSemana: z.union([z.literal(MINUTOS_SEMANA[0]), z.literal(MINUTOS_SEMANA[1]), z.literal(MINUTOS_SEMANA[2])]),
+})
 
 export interface OpcionesApp {
   /** Peticiones por minuto e IP a las rutas de autenticación (10 por omisión). */
@@ -103,6 +129,7 @@ export function construirApp(
 
   const auth = crearServicioAuth(pool, config.JWT_SECRETO)
   const permisos = crearServicioPermisos(pool)
+  const familia = crearServicioFamilia(pool)
   const docente = crearServicioDocente(pool)
   const salud = crearServicioSalud(pool, opciones.orquestador ?? orquestadorSimulado)
   const terapeuta = crearServicioTerapeuta(pool, opciones.analista ?? analistaSimulado, opciones.traductor ?? traductorSimulado)
@@ -228,6 +255,40 @@ export function construirApp(
     privado.get('/api/familia/permisos', async (req) => permisos.listar(req.actor!))
     privado.post('/api/familia/permisos/:id/revocar', async (req) => permisos.revocar(req.actor!, idUuid.parse(req.params).id))
     privado.post('/api/familia/permisos/:id/autorizar', async (req) => permisos.autorizar(req.actor!, idUuid.parse(req.params).id))
+
+    // B01–B23 · Familia: lo aprobado por la terapeuta para la casa, el registro de tareas y la ayuda.
+    const F = '/api/familia'
+    const idC = (req: FastifyRequest) => idContenido.parse(req.params).id
+    const idU = (req: FastifyRequest) => idUuid.parse(req.params).id
+    privado.get(`${F}/inicio`, async (req) => familia.inicio(req.actor!))
+    privado.get(`${F}/tareas`, async (req) => familia.tareas(req.actor!))
+    privado.get(`${F}/tareas/:id`, async (req) => familia.tarea(req.actor!, idU(req)))
+    privado.post(`${F}/tareas/:id/registros`, async (req, reply) =>
+      reply.status(201).send(await familia.registrarTarea(req.actor!, idU(req), cuerpoRegistroTarea.parse(req.body))),
+    )
+    privado.get(`${F}/informes/:id`, async (req) => familia.informe(req.actor!, idU(req)))
+    privado.get(`${F}/glosario`, async (req) => familia.glosario(req.actor!))
+    privado.get(`${F}/glosario/:id`, async (req) => familia.termino(req.actor!, idC(req)))
+    privado.post(`${F}/glosario/:id/guardar`, async (req, reply) => {
+      await familia.guardarTermino(req.actor!, idC(req))
+      return reply.status(204).send()
+    })
+    privado.get(`${F}/capsulas`, async (req) => familia.capsulas(req.actor!))
+    privado.get(`${F}/capsulas/:id`, async (req) => familia.capsula(req.actor!, idC(req)))
+    privado.post(`${F}/capsulas/:id/opinion`, async (req, reply) => {
+      await familia.opinarCapsula(req.actor!, idC(req), cuerpoOpinion.parse(req.body).opinion)
+      return reply.status(204).send()
+    })
+    privado.post(`${F}/ayuda/urgente`, async (req) => familia.pedirAyudaUrgente(req.actor!))
+    privado.post(`${F}/dudas`, async (req, reply) => {
+      await familia.enviarDuda(req.actor!, cuerpoDuda.parse(req.body))
+      return reply.status(204).send()
+    })
+    privado.get(`${F}/cuenta`, async (req) => familia.cuenta(req.actor!))
+    privado.post(`${F}/perfil-lectura`, async (req, reply) => {
+      await familia.guardarPerfilLectura(req.actor!, cuerpoPerfilLectura.parse(req.body))
+      return reply.status(204).send()
+    })
 
     // HU01–HU03 · Terapeuta: plan vivo, sesiones, propuestas del Analista, traducciones y alertas.
     const T = '/api/terapeuta'
