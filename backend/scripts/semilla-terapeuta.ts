@@ -168,6 +168,24 @@ export async function sembrarTerapeuta(
     ],
   )
 
+  // ---------- Orientación para el aula (C16, D01–D02) ----------
+  // Vigente en el aula de T.: Daniela ya la aprobó y el docente aún no la abre.
+  ids['oa-vigente'] = (
+    await c.query<{ id: string }>(
+      `INSERT INTO orientacion_aula (plan_id, docente_id, titulo, descripcion, que_observar, duracion_min, estado, creada_en, aprobada_por, aprobada_en)
+       VALUES ($2,$3,$4,$5,$6,1,'aprobada', ${TS}, $7, ${TS} + interval '25 minutes') RETURNING id`,
+      [
+        dia(-8, '15:40'),
+        plan.n1,
+        rodrigo,
+        'Pausa breve de movimiento',
+        'Antes de las tareas de mesa en la mañana, ofrecer 1 minuto de movimiento: saltar, estirarse o llevar un recado.',
+        'Cuánto tiempo se mantiene en la actividad después de la pausa.',
+        daniela,
+      ],
+    )
+  ).rows[0]!.id
+
   // ---------- Historial de la ficha (C06) ----------
   for (const [n, autor, accion, detalle] of [
     [-10, 'Daniela M.', 'Aprobó la tarea "Pausa de movimiento antes de las tareas"', 'Publicada para la familia.'],

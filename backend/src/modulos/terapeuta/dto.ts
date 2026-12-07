@@ -190,3 +190,44 @@ export function alertaDto(f: FilaAlerta) {
     conflicto: f.conflicto,
   })
 }
+
+// ---------- Orientación para el aula ----------
+
+export const COLS_ORIENTACION = `o.id, o.docente_id, o.propuesta_id, o.titulo, o.descripcion, o.que_observar, o.estado, o.creada_en, o.version,
+  o.aprobada_por, o.aprobada_en, o.duracion_min, o.vista_por_docente, d.nombre_corto AS docente`
+
+export interface FilaOrientacion {
+  id: string
+  docente_id: string
+  propuesta_id: string | null
+  titulo: string
+  descripcion: string
+  que_observar: string
+  estado: string
+  creada_en: Date
+  version: number
+  aprobada_por: string | null
+  aprobada_en: Date | null
+  duracion_min: number | null
+  vista_por_docente: boolean
+  docente: string
+}
+
+export function orientacionDto(f: FilaOrientacion, ninoId: string) {
+  return compacto({
+    id: f.id,
+    ninoId,
+    docenteId: f.docente_id,
+    propuestaId: f.propuesta_id,
+    titulo: f.titulo,
+    descripcion: f.descripcion,
+    queObservar: f.que_observar,
+    estado: f.estado,
+    creadaEn: ts(f.creada_en),
+    version: f.version,
+    aprobadaPor: f.aprobada_por,
+    aprobadaEn: ts(f.aprobada_en),
+    duracionMin: f.duracion_min,
+    vistaPorDocente: f.vista_por_docente,
+  })
+}

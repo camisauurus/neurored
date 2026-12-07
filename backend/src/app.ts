@@ -13,6 +13,13 @@ import { DURACION_PRE_2_PASOS_S, verificarAcceso } from './modulos/auth/tokens.t
 import { crearServicioPermisos } from './modulos/familia/permisos.ts'
 import { analistaSimulado, traductorSimulado, type AgenteAnalista, type AgenteTraductor } from './modulos/agentes/analista.ts'
 import { DISCIPLINAS } from './modulos/terapeuta/dto.ts'
+import {
+  APOYOS_AULA,
+  crearServicioDocente,
+  MAX_COMENTARIO_EQUIPO,
+  MAX_OBSERVACION_AULA,
+  PARTICIPACIONES,
+} from './modulos/docente/servicio.ts'
 import { crearServicioTerapeuta, MAX_PREGUNTA, MAX_RESPUESTA_SESION, MOTIVOS_RECHAZO, type MotivoRechazo } from './modulos/terapeuta/servicio.ts'
 
 declare module 'fastify' {
@@ -50,6 +57,15 @@ const cuerpoRechazo = z.object({
 })
 const cuerpoTraduccion = z.object({ resumen: textoFamilia, loQueVimos: textoFamilia, loQueVamosAProbar: textoFamilia, comoAyudarEnCasa: textoFamilia })
 const cuerpoAlerta = z.object({ accion: z.enum(['ajustar', 'publicar', 'revisada']) })
+const textoAula = z.string().trim().min(1).max(500)
+const cuerpoOrientacion = z.object({ titulo: z.string().trim().min(1).max(120), descripcion: textoAula, queObservar: textoAula })
+const cuerpoObservacion = z.object({
+  participacion: z.enum(PARTICIPACIONES),
+  apoyos: z.array(z.enum(APOYOS_AULA)).max(APOYOS_AULA.length).default([]),
+  comoSeRegulo: z.string().trim().min(1).max(MAX_OBSERVACION_AULA),
+  comentario: z.string().trim().max(MAX_COMENTARIO_EQUIPO).optional(),
+})
+const cuerpoNotifDocente = z.object({ orientaciones: z.boolean() })
 
 export interface OpcionesApp {
   /** Peticiones por minuto e IP a las rutas de autenticación (10 por omisión). */
@@ -74,6 +90,7 @@ export function construirApp(
 
   const auth = crearServicioAuth(pool, config.JWT_SECRETO)
   const permisos = crearServicioPermisos(pool)
+  const docente = crearServicioDocente(pool)
   const terapeuta = crearServicioTerapeuta(pool, opciones.analista ?? analistaSimulado, opciones.traductor ?? traductorSimulado)
 
   void app.register(helmet, {
@@ -233,10 +250,37 @@ export function construirApp(
       await terapeuta.otraVersionTraduccion(req.actor!, id(req))
       return reply.status(204).send()
     })
+    privado.get(`${T}/orientaciones/:id`, async (req) => terapeuta.orientacion(req.actor!, id(req)))
+    privado.post(`${T}/orientaciones/:id/aprobar`, async (req, reply) => {
+      await terapeuta.aprobarOrientacion(req.actor!, id(req))
+      return reply.status(204).send()
+    })
+    privado.post(`${T}/orientaciones/:id/editar`, async (req, reply) => {
+      await terapeuta.editarOrientacion(req.actor!, id(req), cuerpoOrientacion.parse(req.body))
+      return reply.status(204).send()
+    })
+    privado.post(`${T}/orientaciones/:id/otra-version`, async (req, reply) => {
+      await terapeuta.otraVersionOrientacion(req.actor!, id(req))
+      return reply.status(204).send()
+    })
     privado.get(`${T}/alertas`, async (req) => terapeuta.alertas(req.actor!))
     privado.get(`${T}/alertas/:id`, async (req) => terapeuta.alerta(req.actor!, id(req)))
     privado.post(`${T}/alertas/:id/resolver`, async (req, reply) => {
       await terapeuta.resolverAlerta(req.actor!, id(req), cuerpoAlerta.parse(req.body).accion)
+      return reply.status(204).send()
+    })
+
+    // D01–D08 · Docente: solo la orientación para el aula aprobada y sus propias observaciones.
+    const D = '/api/docente'
+    privado.get(`${D}/estudiantes`, async (req) => docente.estudiantes(req.actor!))
+    privado.get(`${D}/estudiantes/:id`, async (req) => docente.estudiante(req.actor!, id(req)))
+    privado.post(`${D}/estudiantes/:id/observaciones`, async (req, reply) =>
+      reply.status(201).send(await docente.registrarObservacion(req.actor!, id(req), cuerpoObservacion.parse(req.body))),
+    )
+    privado.get(`${D}/observaciones`, async (req) => docente.observaciones(req.actor!))
+    privado.get(`${D}/cuenta`, async (req) => docente.cuenta(req.actor!))
+    privado.post(`${D}/notificaciones`, async (req, reply) => {
+      await docente.guardarNotificaciones(req.actor!, cuerpoNotifDocente.parse(req.body))
       return reply.status(204).send()
     })
   })

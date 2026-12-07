@@ -17,17 +17,20 @@ import {
   alertaDto,
   COLS_ALERTA,
   COLS_NINO,
+  COLS_ORIENTACION,
   COLS_PROPUESTA,
   COLS_TRADUCCION,
   compacto,
   corta,
   DISCIPLINAS,
   ninoDto,
+  orientacionDto,
   propuestaDto,
   traduccionDto,
   ts,
   type FilaAlerta,
   type FilaNino,
+  type FilaOrientacion,
   type FilaPropuesta,
   type FilaTraduccion,
 } from './dto.ts'
@@ -710,6 +713,60 @@ export function crearServicioTerapeuta(pool: Pool, analista: AgenteAnalista, tra
         await auditar(c, { actorId: actor.id, actorTipo: 'agente', accion: 'traduccion.otra_version', ninoId: nino.id, recurso: `traduccion:${id}` })
       })
     },
+
+    // ---------- Orientación para el aula (C16) ----------
+    /** La versión sin diagnósticos ni medicación que verá el docente. Solo la ve después de aprobarse. */
+    orientacion: (actor: Actor, id: string) =>
+      como(actor, async (c) => {
+        await exigirTerapeuta(c, actor, 'terapeuta.orientacion')
+        const { nino } = await recursoDe(c, actor, 'orientacion_aula', id)
+        const r = await c.query<FilaOrientacion>(`SELECT ${COLS_ORIENTACION} FROM orientacion_aula o JOIN usuario d ON d.id = o.docente_id WHERE o.id = $1`, [id])
+        const o = r.rows[0]!
+        return { orientacion: orientacionDto(o, nino.id), nino, docente: o.docente }
+      }),
+
+    aprobarOrientacion: (actor: Actor, id: string) =>
+      como(actor, async (c) => {
+        const yo = await exigirTerapeuta(c, actor, 'terapeuta.aprobar_orientacion')
+        const { planId, nino } = await recursoDe(c, actor, 'orientacion_aula', id)
+        const r = await c.query<{ docente: string }>(
+          `UPDATE orientacion_aula o SET estado = 'aprobada', aprobada_por = $2, aprobada_en = now(), vista_por_docente = false
+           FROM usuario d WHERE o.id = $1 AND o.estado = 'pendiente' AND d.id = o.docente_id RETURNING d.nombre_corto AS docente`,
+          [id, actor.id],
+        )
+        if (r.rowCount !== 1) throw yaDecidida()
+        await evento(c, planId, yo.nombre, 'Aprobó la orientación para el aula', `Enviada a ${r.rows[0]!.docente}.`)
+        await auditar(c, { actorId: actor.id, accion: 'orientacion.aprobar', ninoId: nino.id, recurso: `orientacion_aula:${id}` })
+      }),
+
+    editarOrientacion: (actor: Actor, id: string, texto: { titulo: string; descripcion: string; queObservar: string }) =>
+      como(actor, async (c) => {
+        await exigirTerapeuta(c, actor, 'terapeuta.editar_orientacion')
+        const { nino } = await recursoDe(c, actor, 'orientacion_aula', id)
+        const r = await c.query(
+          `UPDATE orientacion_aula SET titulo = $2, descripcion = $3, que_observar = $4 WHERE id = $1 AND estado = 'pendiente'`,
+          [id, texto.titulo.trim(), texto.descripcion.trim(), texto.queObservar.trim()],
+        )
+        if (r.rowCount !== 1) throw yaDecidida()
+        await auditar(c, { actorId: actor.id, accion: 'orientacion.editar', ninoId: nino.id, recurso: `orientacion_aula:${id}` })
+      }),
+
+    /** "Pedir otra versión": más breve (la primera oración de cada parte). Sigue pendiente. */
+    otraVersionOrientacion: (actor: Actor, id: string) =>
+      como(actor, async (c) => {
+        await exigirTerapeuta(c, actor, 'terapeuta.otra_version_orientacion')
+        const { nino } = await recursoDe(c, actor, 'orientacion_aula', id)
+        const o = await c.query<{ descripcion: string; que_observar: string; version: number }>(
+          "SELECT descripcion, que_observar, version FROM orientacion_aula WHERE id = $1 AND estado = 'pendiente' FOR UPDATE",
+          [id],
+        )
+        const f = o.rows[0]
+        if (!f) throw yaDecidida()
+        await c.query('UPDATE orientacion_aula SET descripcion = $2, que_observar = $3, version = version + 1 WHERE id = $1', [
+          id, primeraOracion(f.descripcion), primeraOracion(f.que_observar),
+        ])
+        await auditar(c, { actorId: actor.id, accion: 'orientacion.otra_version', ninoId: nino.id, recurso: `orientacion_aula:${id}`, detalle: { version: f.version + 1 } })
+      }),
 
     // ---------- Alertas (C17–C18) ----------
     alertas: (actor: Actor) =>

@@ -73,7 +73,13 @@ Los mismos del frontend (`marcela@`, `daniela@`, `rodrigo@`, `soto@`, `admin@neu
 | `POST /api/terapeuta/ninos/:id/propuestas` | Terapeuta | El Agente Analista propone citando solo registros autorizados; queda pendiente (C10) |
 | `GET /api/terapeuta/propuestas/:id` · `POST …/aprobar` · `POST …/rechazar` | Terapeuta | Aprobar crea la traducción para la familia y, si hay docente con permiso, la orientación del aula (C11–C12) |
 | `GET /api/terapeuta/traducciones/:id` · `POST …/aprobar` · `…/editar` · `…/otra-version` | Terapeuta | Aprobar publica a la familia y crea la tarea para la casa (C13–C15) |
+| `GET /api/terapeuta/orientaciones/:id` · `POST …/aprobar` · `…/editar` · `…/otra-version` | Terapeuta | Orientación para el aula: el docente solo la ve después de aprobarse (C16) |
 | `GET /api/terapeuta/alertas` · `GET …/:id` · `POST …/:id/resolver` | Terapeuta | Alertas y conflictos del Orquestador: ajustar, publicar o marcar revisada (C17–C18) |
+| `GET /api/docente/estudiantes` | Docente | Estudiantes con vínculo; con la autorización vencida o revocada, solo el nombre (D01, D06) |
+| `GET /api/docente/estudiantes/:id` | Docente | Orientación vigente para el aula; abrirla la marca como vista (D02) |
+| `POST /api/docente/estudiantes/:id/observaciones` | Docente | Observación del día: llega al plan y a la terapeuta responsable (D03–D04) |
+| `GET /api/docente/observaciones` | Docente | Observaciones que envió (D05) |
+| `GET /api/docente/cuenta` · `POST /api/docente/notificaciones` | Docente | Cuenta y aviso de orientaciones nuevas (D08) |
 
 Una decisión de la terapeuta es final: aprobar o rechazar dos veces responde `409 ya_decidida`, y la base lo impide también con un disparador (`004_terapeuta.sql`). Los agentes Analista y Traductor son puertos (`src/modulos/agentes/analista.ts`). Sin `AGENTES_URL` responden las versiones simuladas del propio backend; con `AGENTES_URL` y `AGENTES_CLAVE`, el servicio en Python de `agentes/` (`src/modulos/agentes/http.ts`). El agente se llama fuera de la transacción y el resultado se guarda solo si el acceso sigue vigente; cualquier fallo del servicio llega como un error genérico y no se guarda nada.
 
@@ -81,7 +87,7 @@ Las respuestas de error tienen un código estable igual al del frontend (`fronte
 
 ## Seguridad implementada
 
-- **Denegar por defecto, en dos barreras.** El servicio revisa rol + vínculo vigente + consentimiento activo (`src/modulos/acceso/politica.ts`), y la base de datos aplica la misma regla con **Row Level Security** (`db/migraciones/002_seguridad_filas.sql`): cada transacción corre como `neurored_app` con `app.usuario_id`, así que aunque el backend tenga un error no se entregan filas ajenas. Administración nunca ve datos clínicos individuales.
+- **Denegar por defecto, en dos barreras.** El servicio revisa rol + vínculo vigente + consentimiento activo (`src/modulos/acceso/politica.ts`), y la base de datos aplica la misma regla con **Row Level Security** (`db/migraciones/002_seguridad_filas.sql`): cada transacción corre como `neurored_app` con `app.usuario_id`, así que aunque el backend tenga un error no se entregan filas ajenas. Administración nunca ve datos clínicos individuales. Para el docente la base es más estrecha (`005_docente.sql`, políticas `RESTRICTIVE`): solo lee sus observaciones del aula, las orientaciones aprobadas dirigidas a él y sus propios vínculos y consentimientos; nunca sesiones, propuestas, traducciones, alertas ni el resto del plan.
 - **Identidad (NIST SP 800-63B).** Claves de 12 caracteres o más con Argon2id; 2 pasos obligatorio para terapeutas, salud y administración; bloqueo de 15 minutos tras 5 intentos fallidos (clave o código); mismo error si la cuenta no existe o está desactivada.
 - **Sesiones.** Token de acceso de 15 minutos (solo en memoria del frontend) y cookie de renovación `HttpOnly`, `SameSite=Strict`, `Secure` en producción, que rota en cada uso; reutilizar una vieja revoca toda la sesión. 15 minutos sin uso cierran la sesión. Una cuenta desactivada pierde el acceso de inmediato.
 - **Entradas.** Todo cuerpo y parámetro se valida con Zod; identificadores UUID; tope de 64 KB por petición.
@@ -96,7 +102,7 @@ El frontend llama a `/api/...` en el mismo origen: en desarrollo, el proxy de Vi
 
 ## Pendiente (siguientes sprints)
 
-- Servicios de familia (tareas, informes), docente (orientaciones del aula), salud y administración, y cuenta y notificaciones de la terapeuta, con los mismos contratos que los mocks del frontend.
+- Servicios de familia (tareas, informes), salud y administración (con una barrera en la base como la del docente para salud), y cuenta y notificaciones de la terapeuta, con los mismos contratos que los mocks del frontend.
 - Agente Orquestador (HU08), búsqueda semántica (RAG) de los agentes y la tabla `fragmento` con pgvector (`003_vectores.sql` se omite si la extensión no está instalada).
 - Alta de 2 pasos para cuentas nuevas (código QR) y recuperación de clave por correo.
 - Cifrado por campo (AES-256-GCM) de diagnósticos y medicación.
