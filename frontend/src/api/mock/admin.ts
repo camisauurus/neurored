@@ -30,7 +30,8 @@ export interface Impacto {
   /** Último mes cerrado: "noviembre 2026". */
   mes: string
   kpis: Kpis
-  serie: { etiqueta: string; pct: number }[]
+  /** Por mes; `null` si ese mes no había tareas esperadas (no es un 0 %). */
+  serie: { etiqueta: string; pct: number | null }[]
   meta: number
   disciplinas: FilaDisciplina[]
 }
@@ -219,7 +220,8 @@ export async function crearTerapeuta(d: DatosTerapeuta): Promise<{ id: string }>
       id,
       rol: 'terapeuta',
       nombre,
-      nombreCorto: nombre,
+      // Como el resto del equipo y la API: "Lucía Ferrer" → "Lucía F.".
+      nombreCorto: nombre.includes(' ') ? `${nombre.split(' ')[0]} ${nombre.split(' ').at(-1)![0]!.toUpperCase()}.` : nombre,
       iniciales: iniciales(nombre),
       email,
       requiere2Pasos: true,

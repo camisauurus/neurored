@@ -12,6 +12,8 @@ export type CodigoError =
   | 'ya_decidida'
   | 'sesion_expirada'
   | 'demasiadas_solicitudes'
+  | 'correo_en_uso'
+  | 'enlace_invalido'
   | 'desconocido'
 
 const ESTADO_HTTP: Record<CodigoError, number> = {
@@ -24,6 +26,8 @@ const ESTADO_HTTP: Record<CodigoError, number> = {
   ya_decidida: 409,
   sesion_expirada: 401,
   demasiadas_solicitudes: 429,
+  correo_en_uso: 409,
+  enlace_invalido: 410,
   desconocido: 500,
 }
 

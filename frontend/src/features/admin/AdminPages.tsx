@@ -91,11 +91,17 @@ function Grafico({ serie, meta }: { serie: Impacto['serie']; meta: number }) {
           </div>
           {serie.map((b, i) => (
             <div key={b.etiqueta + i} className="flex h-full flex-1 flex-col items-center justify-end">
-              <span className="mb-1 text-[11px] font-bold">{b.pct}%</span>
-              <span
-                className={cx('w-full max-w-[64px] rounded-t-[6px]', i === serie.length - 1 ? 'bg-primary' : 'bg-[#d3dbe5]')}
-                style={{ height: `${(b.pct / max) * 100}%` }}
-              />
+              {b.pct === null ? (
+                <span className="mb-1 text-[11px] text-muted">—</span>
+              ) : (
+                <>
+                  <span className="mb-1 text-[11px] font-bold">{b.pct}%</span>
+                  <span
+                    className={cx('w-full max-w-[64px] rounded-t-[6px]', i === serie.length - 1 ? 'bg-primary' : 'bg-[#d3dbe5]')}
+                    style={{ height: `${(b.pct / max) * 100}%` }}
+                  />
+                </>
+              )}
             </div>
           ))}
         </div>
@@ -106,11 +112,13 @@ function Grafico({ serie, meta }: { serie: Impacto['serie']; meta: number }) {
             </span>
           ))}
         </div>
-        <figcaption className="mt-2 text-[13px] text-muted">Meta de diseño: al menos {meta} %</figcaption>
+        <figcaption className="mt-2 text-[13px] text-muted">
+          Meta de diseño: al menos {meta} %{serie.some((b) => b.pct === null) && ' · «—»: mes sin tareas esperadas'}
+        </figcaption>
         <ul className="sr-only">
           {serie.map((b, i) => (
             <li key={b.etiqueta + i}>
-              {b.etiqueta}: {b.pct} %
+              {b.etiqueta}: {b.pct === null ? 'sin datos' : `${b.pct} %`}
             </li>
           ))}
         </ul>
@@ -204,17 +212,36 @@ export function ImpactoGrupoPage() {
       ) : error ? (
         <ErrorCarga error={error} reintentar={refetch} />
       ) : data.tipo === 'agrupada' ? (
-        <MensajeCentro
-          icono={<Lock className="size-7" strokeWidth={1.8} />}
-          titulo="Hay menos de 5 casos en este grupo"
-          acciones={
-            <ButtonLink to={conPeriodo('/admin/impacto/otras', periodo)} variant="secondary" block>
-              Ver "Otras disciplinas"
-            </ButtonLink>
-          }
-        >
-          Para proteger a las familias, estos datos se muestran sumados en "Otras disciplinas".
-        </MensajeCentro>
+        <div className="flex flex-col gap-4">
+          <SegmentoBotones etiqueta="Periodo" opciones={PERIODOS} valor={periodo} onCambiar={setPeriodo} className="w-full md:w-auto md:self-start" />
+          {id === 'otras' ? (
+            // "Otras" ya es la suma de los grupos chicos: si aún no llega a 5, no hay a dónde derivar.
+            <MensajeCentro
+              icono={<Lock className="size-7" strokeWidth={1.8} />}
+              titulo="Hay menos de 5 casos en este grupo"
+              acciones={
+                <ButtonLink to={conPeriodo('/admin', periodo)} variant="secondary" block>
+                  Volver al impacto de la fundación
+                </ButtonLink>
+              }
+            >
+              Aun sumadas, las disciplinas con pocos casos no llegan a 5 en este periodo. Para proteger a las familias, sus cifras solo cuentan en el
+              total de la fundación. Pruebe con un periodo más largo.
+            </MensajeCentro>
+          ) : (
+            <MensajeCentro
+              icono={<Lock className="size-7" strokeWidth={1.8} />}
+              titulo="Hay menos de 5 casos en este grupo"
+              acciones={
+                <ButtonLink to={conPeriodo('/admin/impacto/otras', periodo)} variant="secondary" block>
+                  Ver "Otras disciplinas"
+                </ButtonLink>
+              }
+            >
+              Para proteger a las familias, estos datos se muestran sumados en "Otras disciplinas".
+            </MensajeCentro>
+          )}
+        </div>
       ) : (
         <div className="flex flex-col gap-4">
           <SegmentoBotones etiqueta="Periodo" opciones={PERIODOS} valor={periodo} onCambiar={setPeriodo} className="w-full md:w-auto md:self-start" />
@@ -222,7 +249,7 @@ export function ImpactoGrupoPage() {
           <Cifras k={data.kpis} />
           {data.tipo === 'otras' && (
             <p className="text-[14px] leading-[1.5] text-muted">
-              Suma de {data.incluye.map((d) => d.nombre).join(', ')}. Ninguna tiene 5 casos o más en el periodo, por eso no se muestran por
+              Suma de {new Intl.ListFormat('es', { type: 'conjunction' }).format(data.incluye.map((d) => d.nombre))}. Ninguna tiene 5 casos o más en el periodo, por eso no se muestran por
               separado.
             </p>
           )}

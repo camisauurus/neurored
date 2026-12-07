@@ -11,6 +11,10 @@ const esquema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
+  // Dirección pública del frontend, para los enlaces de los correos (por omisión, FRONTEND_ORIGEN).
+  APP_URL: z.string().url().optional(),
+  // Correo saliente: 'consola' lo escribe en la salida (desarrollo); 'desactivado' no envía.
+  CORREO_MODO: z.enum(['consola', 'desactivado']).optional(),
   // Servicio de agentes en Python. Sin URL se usan los agentes simulados del propio backend.
   AGENTES_URL: z
     .string()

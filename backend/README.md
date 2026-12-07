@@ -61,6 +61,10 @@ Los mismos del frontend (`marcela@`, `daniela@`, `rodrigo@`, `soto@`, `admin@neu
 | `POST /api/auth/verificar` | Todos | Código TOTP o de respaldo. Entrega el token de acceso |
 | `POST /api/auth/renovar` | Todos | Rota la cookie de renovación y entrega un token de acceso nuevo |
 | `POST /api/auth/salir` | Todos | Revoca la sesión |
+| `POST /api/auth/recuperar` | Público | "¿Olvidó su contraseña?": envía un enlace de 30 minutos (máximo 3 por hora y cuenta). Responde `204` exista o no la cuenta (A06) |
+| `POST /api/auth/enlace` | Público | Revisa un enlace de recuperación o de invitación: para qué es y el nombre corto (`410 enlace_invalido` si venció o ya se usó) |
+| `POST /api/auth/clave` | Público | Crea la contraseña con el enlace; cierra todas las sesiones de la cuenta. Si la cuenta pide 2 pasos y aún no los tiene, entrega la clave TOTP y una prueba de 15 minutos para activarlos (F05) |
+| `POST /api/auth/2pasos/activar` | Público | Con esa prueba y el primer código, activa los 2 pasos y entrega 8 códigos de respaldo (se muestran una sola vez) |
 | `GET /api/yo` | Con sesión | Usuario actual (misma forma que `Usuario` del frontend) |
 | `GET /api/familia/inicio` | Cuidador | Tarea de hoy, informe nuevo, próxima sesión y cápsula recomendada (B01) |
 | `GET /api/familia/tareas` · `GET …/:id` | Cuidador | Tareas de la semana y anteriores; detalle con pasos y términos (B02, B09) |
@@ -94,8 +98,21 @@ Los mismos del frontend (`marcela@`, `daniela@`, `rodrigo@`, `soto@`, `admin@neu
 | `POST /api/salud/pacientes/:id/indicaciones` | Salud | Registra una indicación; el Agente Orquestador revisa si choca con una estrategia activa y, si es así, avisa a la terapeuta y la familia no la ve hasta su revisión (E03–E04, HU08) |
 | `GET /api/salud/indicaciones` | Salud | Sus indicaciones, vigentes o en revisión (E05) |
 | `GET /api/salud/cuenta` · `POST /api/salud/notificaciones` | Salud | Cuenta y aviso de revisiones (E07) |
+| `GET /api/admin/impacto?periodo=mes\|trimestre\|anio` | Administración | Indicadores de impacto del último periodo cerrado, serie mensual de tareas y desglose por disciplina; solo cifras sumadas (F01) |
+| `GET /api/admin/impacto/:id` | Administración | Detalle de una disciplina u «otras»; un grupo de menos de 5 familias no trae cifras (F02) |
+| `GET /api/admin/reporte` | Administración | Resumen del último mes para el reporte a la fundación (F03) |
+| `GET /api/admin/equipo` · `GET …/:id` | Administración | Equipo terapéutico: disciplina, niños a cargo, estado de los 2 pasos y último ingreso (F04, F06) |
+| `POST /api/admin/equipo` | Administración | Crea una cuenta de terapeuta y le envía la invitación por correo (72 horas); `409 correo_en_uso` si el correo ya existe (F05) |
+| `POST /api/admin/equipo/:id/disciplina` · `POST …/:id/estado` | Administración | Cambia la disciplina; activa o desactiva la cuenta (desactivar cierra sus sesiones) (F06) |
+| `GET /api/admin/cuenta` | Administración | Cuenta propia (F07) |
 
 Una decisión de la terapeuta es final: aprobar o rechazar dos veces responde `409 ya_decidida`, y la base lo impide también con un disparador (`004_terapeuta.sql`). Los agentes Analista, Traductor y Orquestador son puertos (`src/modulos/agentes/analista.ts` y `orquestador.ts`). Sin `AGENTES_URL` responden las versiones simuladas del propio backend; con `AGENTES_URL` y `AGENTES_CLAVE`, el servicio en Python de `agentes/` (`src/modulos/agentes/http.ts`). El agente se llama fuera de la transacción y el resultado se guarda solo si el acceso sigue vigente; cualquier fallo del servicio llega como un error genérico y no se guarda nada. La excepción es el Orquestador, que falla cerrado: si no responde, la indicación de salud se guarda igual, oculta para la familia, con una alerta para que la terapeuta la revise a mano.
+
+**Administración sin datos clínicos.** Las cifras de impacto salen solo de funciones `SECURITY DEFINER` de la base (`008_admin.sql`: `nr_impacto`, `nr_equipo_a_cargo`, `nr_fundacion_admin`), que rechazan a cualquier rol que no sea administración y nunca devuelven filas individuales: los grupos de menos de 5 familias traen solo la cantidad y las disciplinas pequeñas se suman en «otras». Las familias se agrupan por la disciplina de su terapeuta responsable; la tarea registrada se mide contra los días esperados, el avance con la escala GAS y la comprensión y la carga con la encuesta breve a la familia (`encuesta_familia`, por ahora solo con datos de la semilla). La semilla agrega 39 familias ficticias para que el panel tenga cifras (`scripts/semilla-impacto.ts`; nunca a cargo de Daniela ni de Paula, que usan las pruebas).
+
+**Enlaces de un solo uso** (`src/modulos/auth/cuenta.ts`, tabla `token_cuenta`). En la base queda solo el SHA-256 del token y el enlace va después de `#` (`<APP_URL>/restablecer#<token>`), así no llega a ningún servidor ni queda en el `Referer`. Un enlace nuevo deja sin efecto los anteriores del mismo tipo; usarlo cambia la contraseña, invalida los demás enlaces de la cuenta, cierra todas sus sesiones y limpia los intentos fallidos. Se audita `auth.recuperacion_solicitada`, `auth.clave_cambiada`, `auth.2pasos_activado`, `cuenta.crear`, `cuenta.activar`/`desactivar`/`disciplina` y `admin.impacto`/`reporte`.
+
+**Correo.** Es un puerto (`src/modulos/correo/correo.ts`): con `CORREO_MODO=consola` (por omisión fuera de producción) el correo, con su enlace, se escribe en la salida de la API para seguirlo a mano; con `desactivado` (por omisión en producción) no se envía. `APP_URL` es la dirección pública del frontend para armar el enlace (por omisión, `FRONTEND_ORIGEN`). Falta conectar un proveedor real de correo.
 
 Las respuestas de error tienen un código estable igual al del frontend (`frontend/src/api/errors.ts`) y un código de seguimiento: `{ "error": "sin_permiso", "seguimiento": "<uuid>" }`.
 
@@ -116,7 +133,7 @@ El frontend llama a `/api/...` en el mismo origen: en desarrollo, el proxy de Vi
 
 ## Pendiente (siguientes sprints)
 
-- Servicios de administración y recuperación de clave, con los mismos contratos que los mocks del frontend.
+- Proveedor real de correo (hoy se escribe en la consola o no se envía).
+- Pantalla para que la familia responda la encuesta breve de comprensión y carga (`encuesta_familia`).
 - Búsqueda semántica (RAG) de los agentes y la tabla `fragmento` con pgvector (`003_vectores.sql` se omite si la extensión no está instalada).
-- Alta de 2 pasos para cuentas nuevas (código QR) y recuperación de clave por correo.
 - Cifrado por campo (AES-256-GCM) de diagnósticos y medicación.

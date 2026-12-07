@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import pg from 'pg'
 import { hashClave, normalizarCodigoRespaldo, sha256 } from '../src/modulos/auth/credenciales.ts'
+import { sembrarImpacto } from './semilla-impacto.ts'
 import { sembrarFamilia } from './semilla-familia.ts'
 import { sembrarTerapeuta } from './semilla-terapeuta.ts'
 
@@ -164,6 +165,7 @@ export async function sembrar(url: string): Promise<Semilla> {
 
     const terapeuta = await sembrarTerapeuta(c, usuarios, ninos)
     const familia = await sembrarFamilia(c, usuarios, ninos, terapeuta)
+    await sembrarImpacto(c, fundacion, claveHash, usuarios)
 
     await c.query('COMMIT')
     return { usuarios, ninos, terapeuta, familia }

@@ -61,7 +61,9 @@ Para usar la API de Node.js (`backend/`):
 Los servicios HTTP están en `src/api/http/` y tienen las mismas firmas que los ficticios (el compilador lo comprueba en `client.ts`). Con la API real:
 - el token de acceso se guarda solo en memoria, nunca en `localStorage` ni en `sessionStorage`; al recargar, la cookie de renovación (HttpOnly) recupera la sesión, y si ya no se puede renovar se vuelve a "Ingresar";
 - los errores del backend se traducen a los códigos de `src/api/errors.ts`; los que la interfaz no distingue llegan como "desconocido" con el código original y el de seguimiento en el detalle;
-- hoy responden la familia, la terapeuta, el docente y salud. Administración y la recuperación de clave aún no existen en la API y responden "no disponible" (error genérico en pantalla) en vez de datos inventados.
+- responden todos los perfiles, incluida administración (F01–F07), y la recuperación de la contraseña.
+
+**Enlaces de contraseña (`/restablecer`).** El correo de "¿Olvidó su contraseña?" y la invitación de una cuenta nueva del equipo llevan a `/restablecer#<token>`. La página lee el token del fragmento y lo borra de la barra de direcciones; luego pide la contraseña nueva (12 caracteres o más) y, si la cuenta exige 2 pasos y aún no los tiene, muestra la clave para la app autenticadora, pide el primer código y entrega los códigos de respaldo. Con los datos ficticios sirven `/restablecer#demo-recuperacion-neurored-2026-enlace-de-un-uso` y `/restablecer#demo-invitacion-neurored-2026-enlace-de-un-uso` (código `123456`); con la API, el enlace aparece en la consola del backend (`CORREO_MODO=consola`).
 
 **Prueba de contrato.** Con la API en marcha sobre una base recién sembrada (`npm run db:reset` en `backend/`), `NEURORED_API_URL=http://127.0.0.1:3001 npx vitest run src/api/http/contrato.node.test.ts` ingresa con cada perfil y compara campo por campo cada consulta de la API con la de los datos ficticios. Sin esa variable, la prueba se omite.
 

@@ -6,9 +6,12 @@ import type { Rol } from '../acceso/politica.ts'
  * Tokens firmados (HS256):
  * - acceso: 15 minutos, viaja en el encabezado Authorization y el frontend lo guarda solo en memoria.
  * - pre2pasos: 5 minutos, prueba que la clave fue correcta mientras falta el código de 2 pasos.
+ * - enrolamiento: 15 minutos, lleva el secreto de 2 pasos recién creado hasta que se confirma con un
+ *   primer código (el secreto ya lo ve la persona en pantalla; nunca se guarda sin confirmar).
  */
 export const DURACION_ACCESO_S = 15 * 60
 export const DURACION_PRE_2_PASOS_S = 5 * 60
+export const DURACION_ENROLAMIENTO_S = 15 * 60
 
 const EMISOR = 'neurored-api'
 
@@ -58,4 +61,20 @@ export async function verificarAcceso(token: string, secreto: string): Promise<C
 
 export async function verificarPre2Pasos(token: string, secreto: string): Promise<string> {
   return (await verificar(token, secreto, 'pre2pasos')).sub!
+}
+
+export function firmarEnrolamiento(usuarioId: string, secretoTotp: string, secreto: string): Promise<string> {
+  return new SignJWT({ typ: 'enrolamiento', totp: secretoTotp })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setSubject(usuarioId)
+    .setIssuer(EMISOR)
+    .setIssuedAt()
+    .setExpirationTime(`${DURACION_ENROLAMIENTO_S}s`)
+    .sign(clave(secreto))
+}
+
+export async function verificarEnrolamiento(token: string, secreto: string): Promise<{ usuarioId: string; secretoTotp: string }> {
+  const p = await verificar(token, secreto, 'enrolamiento')
+  if (typeof p.totp !== 'string') throw new ApiError('sesion_expirada')
+  return { usuarioId: p.sub!, secretoTotp: p.totp }
 }

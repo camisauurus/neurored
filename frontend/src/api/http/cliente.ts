@@ -134,8 +134,3 @@ export const post = <T = void>(ruta: string, cuerpo?: unknown, signal?: AbortSig
 
 /** Identificadores en la ruta: siempre codificados. */
 export const seg = (id: string) => encodeURIComponent(id)
-
-/** Lo que la API aún no ofrece: la pantalla muestra un error genérico en vez de datos inventados. */
-export function noDisponible(servicio: string): never {
-  throw new ApiError('desconocido', 'no_disponible_en_la_api', { servicio })
-}
