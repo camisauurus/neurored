@@ -1,5 +1,6 @@
 import { ApiError } from '../../errores.ts'
 import type { AgenteAnalista, AgenteTraductor, BorradorPropuesta, BorradorFamilia, EntradaAnalista, EntradaTraductor } from './analista.ts'
+import { MAX_SUGERENCIA, type AgenteOrquestador, type ConflictoDetectado, type EntradaOrquestador } from './orquestador.ts'
 
 /**
  * Adaptadores HTTP hacia el servicio de agentes en Python (`agentes/`). Solo esta API lo llama,
@@ -18,7 +19,7 @@ export interface OpcionesAgentesHttp {
 
 const noDisponible = (motivo: string) => new ApiError('desconocido', { motivo })
 
-export function crearAgentesHttp(o: OpcionesAgentesHttp): { analista: AgenteAnalista; traductor: AgenteTraductor } {
+export function crearAgentesHttp(o: OpcionesAgentesHttp): { analista: AgenteAnalista; traductor: AgenteTraductor; orquestador: AgenteOrquestador } {
   const base = o.url.replace(/\/+$/, '')
   const f = o.fetch ?? fetch
 
@@ -58,6 +59,20 @@ export function crearAgentesHttp(o: OpcionesAgentesHttp): { analista: AgenteAnal
         const ok = t && (['resumen', 'loQueVimos', 'loQueVamosAProbar', 'comoAyudarEnCasa'] as const).every((k) => typeof t[k] === 'string' && t[k].trim())
         if (!ok) throw noDisponible('agentes_respuesta_invalida')
         return t
+      },
+    },
+    orquestador: {
+      async revisar(entrada: EntradaOrquestador) {
+        const r = await llamar<{ conflicto: ConflictoDetectado | null }>('/orquestador/revisar', entrada)
+        if (!r || typeof r !== 'object' || !('conflicto' in r)) throw noDisponible('agentes_respuesta_invalida')
+        const k = r.conflicto
+        if (k === null) return null
+        // Solo puede señalar una de las estrategias que se le enviaron.
+        const ok =
+          k && typeof k.estrategiaId === 'string' && entrada.estrategias.some((e) => e.id === k.estrategiaId) &&
+          typeof k.sugerencia === 'string' && k.sugerencia.trim() && k.sugerencia.length <= MAX_SUGERENCIA
+        if (!ok) throw noDisponible('agentes_respuesta_invalida')
+        return { estrategiaId: k.estrategiaId, sugerencia: k.sugerencia.trim() }
       },
     },
   }

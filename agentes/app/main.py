@@ -16,7 +16,8 @@ from fastapi.responses import JSONResponse
 
 from .analista import proponer_con_modelo, proponer_simulado
 from .config import Config, leer_config
-from .modelos import EntradaAnalista, EntradaTraductor, RespuestaAnalista, RespuestaTraductor
+from .modelos import EntradaAnalista, EntradaOrquestador, EntradaTraductor, RespuestaAnalista, RespuestaOrquestador, RespuestaTraductor
+from .orquestador import revisar_con_modelo, revisar_simulado
 from .proveedor import ErrorAgente, Proveedor, ProveedorAnthropic
 from .traductor import otra_version_con_modelo, otra_version_simulada
 
@@ -78,6 +79,12 @@ def crear_app(config: Config, proveedor: Proveedor | None = None) -> FastAPI:
         if proveedor is None:
             return RespuestaTraductor(texto=otra_version_simulada(entrada))
         return RespuestaTraductor(texto=await otra_version_con_modelo(entrada, proveedor, config.esfuerzo_traductor))
+
+    @app.post("/orquestador/revisar", dependencies=[Depends(exigir_clave)], response_model=RespuestaOrquestador)
+    async def revisar(entrada: EntradaOrquestador) -> RespuestaOrquestador:
+        if proveedor is None:
+            return RespuestaOrquestador(conflicto=revisar_simulado(entrada))
+        return RespuestaOrquestador(conflicto=await revisar_con_modelo(entrada, proveedor, config.esfuerzo_orquestador))
 
     return app
 

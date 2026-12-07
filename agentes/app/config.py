@@ -16,6 +16,7 @@ class Config:
     # Profundidad del razonamiento: el Analista propone (alta); el Traductor reescribe (media).
     esfuerzo_analista: str = "high"
     esfuerzo_traductor: str = "medium"
+    esfuerzo_orquestador: str = "high"
     # Respaldo del lado del servidor si el modelo rechaza una petición por política.
     respaldo: bool = True
 
@@ -33,5 +34,6 @@ def leer_config() -> Config:
         modelo=os.environ.get("AGENTES_MODELO", MODELO_POR_OMISION),
         esfuerzo_analista=os.environ.get("AGENTES_ESFUERZO_ANALISTA", "high"),
         esfuerzo_traductor=os.environ.get("AGENTES_ESFUERZO_TRADUCTOR", "medium"),
+        esfuerzo_orquestador=os.environ.get("AGENTES_ESFUERZO_ORQUESTADOR", "high"),
         respaldo=os.environ.get("AGENTES_RESPALDO", "true") != "false",
     )

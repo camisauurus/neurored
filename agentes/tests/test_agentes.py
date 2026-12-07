@@ -236,3 +236,56 @@ def test_adaptador_convierte_fallos_en_error_de_agente(respuesta, motivo):
     with pytest.raises(ErrorAgente) as e:
         generar(p)
     assert e.value.motivo == motivo
+
+
+# ---------- Agente Orquestador ----------
+
+ENTRADA_ORQ = {
+    "indicacion": {"tipo": "medicacion", "detalle": "Cambio de horario del tratamiento a la mañana; puede dar somnolencia."},
+    "estrategias": ENTRADA["estrategias"],
+}
+
+
+def test_orquestador_simulado_misma_regla_que_el_backend():
+    c = cliente()
+    r = c.post("/orquestador/revisar", json=ENTRADA_ORQ, headers=AUT)
+    assert r.status_code == 200
+    assert r.json()["conflicto"]["estrategiaId"] == "e1"
+    control = {**ENTRADA_ORQ, "indicacion": {"tipo": "control", "detalle": "Control en enero."}}
+    assert c.post("/orquestador/revisar", json=control, headers=AUT).json() == {"conflicto": None}
+    neutra = {**ENTRADA_ORQ, "indicacion": {"tipo": "recomendacion", "detalle": "Tomar agua durante el día."}}
+    assert c.post("/orquestador/revisar", json=neutra, headers=AUT).json() == {"conflicto": None}
+    assert c.post("/orquestador/revisar", json=ENTRADA_ORQ).status_code == 401
+
+
+def test_orquestador_con_modelo_solo_admite_estrategias_recibidas():
+    p = ProveedorFalso({"hayConflicto": True, "estrategiaId": "e2", "sugerencia": "Mover la lectura a la tarde."})
+    r = cliente(p).post("/orquestador/revisar", json=ENTRADA_ORQ, headers=AUT)
+    assert r.json() == {"conflicto": {"estrategiaId": "e2", "sugerencia": "Mover la lectura a la tarde."}}
+    esquema = p.llamadas[0]["esquema"]
+    assert esquema["properties"]["estrategiaId"]["enum"] == ["e1", "e2"]
+    assert "<indicacion>" in p.llamadas[0]["usuario"]
+
+    sin = ProveedorFalso({"hayConflicto": False, "estrategiaId": "e1", "sugerencia": ""})
+    assert cliente(sin).post("/orquestador/revisar", json=ENTRADA_ORQ, headers=AUT).json() == {"conflicto": None}
+
+
+@pytest.mark.parametrize(
+    "datos",
+    [
+        {"hayConflicto": True, "estrategiaId": "e9", "sugerencia": "x"},
+        {"hayConflicto": True, "estrategiaId": "e1", "sugerencia": ""},
+        {"hayConflicto": True, "estrategiaId": "e1", "sugerencia": "x" * 401},
+        {"hayConflicto": "sí", "estrategiaId": "e1", "sugerencia": "x"},
+    ],
+)
+def test_orquestador_salida_invalida_no_llega_al_backend(datos):
+    r = cliente(ProveedorFalso(datos)).post("/orquestador/revisar", json=ENTRADA_ORQ, headers=AUT)
+    assert r.status_code == 502
+
+
+def test_orquestador_no_llama_al_modelo_para_un_control():
+    p = ProveedorFalso({})
+    control = {**ENTRADA_ORQ, "indicacion": {"tipo": "control", "detalle": "Control en enero."}}
+    assert cliente(p).post("/orquestador/revisar", json=control, headers=AUT).json() == {"conflicto": None}
+    assert p.llamadas == []

@@ -129,3 +129,26 @@ class EntradaTraductor(Modelo):
 
 class RespuestaTraductor(Modelo):
     texto: ParaFamilia
+
+
+# ---------- Agente Orquestador (HU08) ----------
+
+
+class Indicacion(Modelo):
+    tipo: Literal["medicacion", "control", "recomendacion"]
+    detalle: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class EntradaOrquestador(Modelo):
+    indicacion: Indicacion
+    estrategias: Annotated[list[Estrategia], Field(max_length=50)]
+
+
+class Conflicto(Modelo):
+    estrategia_id: Id
+    sugerencia: Annotated[str, Field(min_length=1, max_length=400)]
+
+
+class RespuestaOrquestador(Modelo):
+    # null: la indicación no choca con ninguna estrategia activa.
+    conflicto: Conflicto | None

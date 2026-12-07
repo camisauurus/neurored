@@ -80,14 +80,19 @@ Los mismos del frontend (`marcela@`, `daniela@`, `rodrigo@`, `soto@`, `admin@neu
 | `POST /api/docente/estudiantes/:id/observaciones` | Docente | Observación del día: llega al plan y a la terapeuta responsable (D03–D04) |
 | `GET /api/docente/observaciones` | Docente | Observaciones que envió (D05) |
 | `GET /api/docente/cuenta` · `POST /api/docente/notificaciones` | Docente | Cuenta y aviso de orientaciones nuevas (D08) |
+| `GET /api/salud/pacientes` | Salud | Pacientes con autorización vigente, próximo control y novedades de los últimos 3 días (E01) |
+| `GET /api/salud/pacientes/:id/evolucion?periodo=30\|90\|todo` | Salud | Evolución integral: sesiones, resultados del hogar y observaciones del aula, sin los textos de la familia (E02) |
+| `POST /api/salud/pacientes/:id/indicaciones` | Salud | Registra una indicación; el Agente Orquestador revisa si choca con una estrategia activa y, si es así, avisa a la terapeuta y la familia no la ve hasta su revisión (E03–E04, HU08) |
+| `GET /api/salud/indicaciones` | Salud | Sus indicaciones, vigentes o en revisión (E05) |
+| `GET /api/salud/cuenta` · `POST /api/salud/notificaciones` | Salud | Cuenta y aviso de revisiones (E07) |
 
-Una decisión de la terapeuta es final: aprobar o rechazar dos veces responde `409 ya_decidida`, y la base lo impide también con un disparador (`004_terapeuta.sql`). Los agentes Analista y Traductor son puertos (`src/modulos/agentes/analista.ts`). Sin `AGENTES_URL` responden las versiones simuladas del propio backend; con `AGENTES_URL` y `AGENTES_CLAVE`, el servicio en Python de `agentes/` (`src/modulos/agentes/http.ts`). El agente se llama fuera de la transacción y el resultado se guarda solo si el acceso sigue vigente; cualquier fallo del servicio llega como un error genérico y no se guarda nada.
+Una decisión de la terapeuta es final: aprobar o rechazar dos veces responde `409 ya_decidida`, y la base lo impide también con un disparador (`004_terapeuta.sql`). Los agentes Analista, Traductor y Orquestador son puertos (`src/modulos/agentes/analista.ts` y `orquestador.ts`). Sin `AGENTES_URL` responden las versiones simuladas del propio backend; con `AGENTES_URL` y `AGENTES_CLAVE`, el servicio en Python de `agentes/` (`src/modulos/agentes/http.ts`). El agente se llama fuera de la transacción y el resultado se guarda solo si el acceso sigue vigente; cualquier fallo del servicio llega como un error genérico y no se guarda nada. La excepción es el Orquestador, que falla cerrado: si no responde, la indicación de salud se guarda igual, oculta para la familia, con una alerta para que la terapeuta la revise a mano.
 
 Las respuestas de error tienen un código estable igual al del frontend (`frontend/src/api/errors.ts`) y un código de seguimiento: `{ "error": "sin_permiso", "seguimiento": "<uuid>" }`.
 
 ## Seguridad implementada
 
-- **Denegar por defecto, en dos barreras.** El servicio revisa rol + vínculo vigente + consentimiento activo (`src/modulos/acceso/politica.ts`), y la base de datos aplica la misma regla con **Row Level Security** (`db/migraciones/002_seguridad_filas.sql`): cada transacción corre como `neurored_app` con `app.usuario_id`, así que aunque el backend tenga un error no se entregan filas ajenas. Administración nunca ve datos clínicos individuales. Para el docente la base es más estrecha (`005_docente.sql`, políticas `RESTRICTIVE`): solo lee sus observaciones del aula, las orientaciones aprobadas dirigidas a él y sus propios vínculos y consentimientos; nunca sesiones, propuestas, traducciones, alertas ni el resto del plan.
+- **Denegar por defecto, en dos barreras.** El servicio revisa rol + vínculo vigente + consentimiento activo (`src/modulos/acceso/politica.ts`), y la base de datos aplica la misma regla con **Row Level Security** (`db/migraciones/002_seguridad_filas.sql`): cada transacción corre como `neurored_app` con `app.usuario_id`, así que aunque el backend tenga un error no se entregan filas ajenas. Administración nunca ve datos clínicos individuales. Para el docente la base es más estrecha (`005_docente.sql`, políticas `RESTRICTIVE`): solo lee sus observaciones del aula, las orientaciones aprobadas dirigidas a él y sus propios vínculos y consentimientos; nunca sesiones, propuestas, traducciones, alertas ni el resto del plan. Salud tiene la suya (`006_salud.sql`): lee el plan y la evolución pero no los modifica, solo escribe sus propias indicaciones, de las alertas ve solo las de sus indicaciones y no ve propuestas, traducciones, orientaciones, documentos ni consentimientos ajenos. Los textos que escribe la familia en el hogar no salen del servicio de salud (la base aún no restringe esa columna).
 - **Identidad (NIST SP 800-63B).** Claves de 12 caracteres o más con Argon2id; 2 pasos obligatorio para terapeutas, salud y administración; bloqueo de 15 minutos tras 5 intentos fallidos (clave o código); mismo error si la cuenta no existe o está desactivada.
 - **Sesiones.** Token de acceso de 15 minutos (solo en memoria del frontend) y cookie de renovación `HttpOnly`, `SameSite=Strict`, `Secure` en producción, que rota en cada uso; reutilizar una vieja revoca toda la sesión. 15 minutos sin uso cierran la sesión. Una cuenta desactivada pierde el acceso de inmediato.
 - **Entradas.** Todo cuerpo y parámetro se valida con Zod; identificadores UUID; tope de 64 KB por petición.
@@ -102,7 +107,7 @@ El frontend llama a `/api/...` en el mismo origen: en desarrollo, el proxy de Vi
 
 ## Pendiente (siguientes sprints)
 
-- Servicios de familia (tareas, informes), salud y administración (con una barrera en la base como la del docente para salud), y cuenta y notificaciones de la terapeuta, con los mismos contratos que los mocks del frontend.
-- Agente Orquestador (HU08), búsqueda semántica (RAG) de los agentes y la tabla `fragmento` con pgvector (`003_vectores.sql` se omite si la extensión no está instalada).
+- Servicios de familia (tareas, informes) y administración, y cuenta y notificaciones de la terapeuta, con los mismos contratos que los mocks del frontend.
+- Búsqueda semántica (RAG) de los agentes y la tabla `fragmento` con pgvector (`003_vectores.sql` se omite si la extensión no está instalada).
 - Alta de 2 pasos para cuentas nuevas (código QR) y recuperación de clave por correo.
 - Cifrado por campo (AES-256-GCM) de diagnósticos y medicación.

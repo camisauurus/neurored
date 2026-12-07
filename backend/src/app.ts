@@ -20,6 +20,8 @@ import {
   MAX_OBSERVACION_AULA,
   PARTICIPACIONES,
 } from './modulos/docente/servicio.ts'
+import { orquestadorSimulado, type AgenteOrquestador } from './modulos/agentes/orquestador.ts'
+import { crearServicioSalud, MAX_INDICACION, PERIODOS, TIPOS_INDICACION } from './modulos/salud/servicio.ts'
 import { crearServicioTerapeuta, MAX_PREGUNTA, MAX_RESPUESTA_SESION, MOTIVOS_RECHAZO, type MotivoRechazo } from './modulos/terapeuta/servicio.ts'
 
 declare module 'fastify' {
@@ -66,6 +68,14 @@ const cuerpoObservacion = z.object({
   comentario: z.string().trim().max(MAX_COMENTARIO_EQUIPO).optional(),
 })
 const cuerpoNotifDocente = z.object({ orientaciones: z.boolean() })
+const cuerpoIndicacion = z.object({
+  tipo: z.enum(TIPOS_INDICACION),
+  detalle: z.string().trim().min(1).max(MAX_INDICACION),
+  vigenteDesde: fechaDia,
+  proximoControl: fechaDia.optional(),
+})
+const consultaEvolucion = z.object({ periodo: z.enum(PERIODOS).default('30') })
+const cuerpoNotifSalud = z.object({ revision: z.boolean() })
 
 export interface OpcionesApp {
   /** Peticiones por minuto e IP a las rutas de autenticación (10 por omisión). */
@@ -74,6 +84,8 @@ export interface OpcionesApp {
   analista?: AgenteAnalista
   /** Agente Traductor; por omisión, el simulado. */
   traductor?: AgenteTraductor
+  /** Agente Orquestador; por omisión, el simulado. */
+  orquestador?: AgenteOrquestador
 }
 
 export function construirApp(
@@ -91,6 +103,7 @@ export function construirApp(
   const auth = crearServicioAuth(pool, config.JWT_SECRETO)
   const permisos = crearServicioPermisos(pool)
   const docente = crearServicioDocente(pool)
+  const salud = crearServicioSalud(pool, opciones.orquestador ?? orquestadorSimulado)
   const terapeuta = crearServicioTerapeuta(pool, opciones.analista ?? analistaSimulado, opciones.traductor ?? traductorSimulado)
 
   void app.register(helmet, {
@@ -281,6 +294,20 @@ export function construirApp(
     privado.get(`${D}/cuenta`, async (req) => docente.cuenta(req.actor!))
     privado.post(`${D}/notificaciones`, async (req, reply) => {
       await docente.guardarNotificaciones(req.actor!, cuerpoNotifDocente.parse(req.body))
+      return reply.status(204).send()
+    })
+
+    // E01–E07 · Salud: evolución integral e indicaciones revisadas por el Orquestador (HU08).
+    const S = '/api/salud'
+    privado.get(`${S}/pacientes`, async (req) => salud.pacientes(req.actor!))
+    privado.get(`${S}/pacientes/:id/evolucion`, async (req) => salud.evolucion(req.actor!, id(req), consultaEvolucion.parse(req.query).periodo))
+    privado.post(`${S}/pacientes/:id/indicaciones`, async (req, reply) =>
+      reply.status(201).send(await salud.registrarIndicacion(req.actor!, id(req), cuerpoIndicacion.parse(req.body))),
+    )
+    privado.get(`${S}/indicaciones`, async (req) => salud.indicaciones(req.actor!))
+    privado.get(`${S}/cuenta`, async (req) => salud.cuenta(req.actor!))
+    privado.post(`${S}/notificaciones`, async (req, reply) => {
+      await salud.guardarNotificaciones(req.actor!, cuerpoNotifSalud.parse(req.body))
       return reply.status(204).send()
     })
   })

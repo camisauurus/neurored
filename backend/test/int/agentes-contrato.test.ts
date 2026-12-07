@@ -100,6 +100,18 @@ describe.skipIf(!existsSync(PYTHON))('contrato con el servicio de agentes en Pyt
     expect((await post(`/api/terapeuta/traducciones/${traduccionId}/aprobar`)).statusCode).toBe(200)
   })
 
+  it('el Orquestador en Python responde con una estrategia enviada', async () => {
+    const { orquestador } = crearAgentesHttp({ url: `http://127.0.0.1:${PUERTO}`, clave: CLAVE })
+    const estrategias = [
+      { id: 'e-fono', disciplina: 'fonoaudiologia', titulo: 'Lectura', descripcion: 'Leer 5 minutos.' },
+      { id: 'e-to', disciplina: 'terapia_ocupacional', titulo: 'Pausas', descripcion: 'Un minuto de saltos.' },
+    ]
+    expect(await orquestador.revisar({ indicacion: { tipo: 'medicacion', detalle: 'Cambio de horario a la mañana.' }, estrategias })).toMatchObject({
+      estrategiaId: 'e-to',
+    })
+    expect(await orquestador.revisar({ indicacion: { tipo: 'control', detalle: 'Control en enero.' }, estrategias })).toBeNull()
+  })
+
   it('con la clave equivocada el servicio no responde y la terapeuta recibe un error genérico', async () => {
     const mal = construirApp({ JWT_SECRETO: 'prueba-'.repeat(8), FRONTEND_ORIGEN: ORIGEN, PRODUCCION: false }, pool, {
       ...crearAgentesHttp({ url: `http://127.0.0.1:${PUERTO}`, clave: 'otra-clave-'.repeat(4) }),

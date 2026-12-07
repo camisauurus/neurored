@@ -52,6 +52,28 @@ describe('adaptador HTTP de agentes', () => {
   })
 })
 
+describe('Orquestador por HTTP', () => {
+  const entrada = {
+    indicacion: { tipo: 'medicacion' as const, detalle: 'Cambio de horario.' },
+    estrategias: [{ id: 'e1', disciplina: 'terapia_ocupacional', titulo: 'Pausas', descripcion: 'Un minuto.' }],
+  }
+  const con = (cuerpo: unknown) => crearAgentesHttp({ url: 'http://x', clave: 'k'.repeat(32), fetch: fetchFalso(() => Response.json(cuerpo)).f }).orquestador
+
+  it('acepta un conflicto con una estrategia enviada, o ninguno', async () => {
+    expect(await con({ conflicto: { estrategiaId: 'e1', sugerencia: ' Observar. ' } }).revisar(entrada)).toEqual({ estrategiaId: 'e1', sugerencia: 'Observar.' })
+    expect(await con({ conflicto: null }).revisar(entrada)).toBeNull()
+  })
+
+  it.each([
+    ['estrategia que no se le envió', { conflicto: { estrategiaId: 'e9', sugerencia: 'x' } }],
+    ['sugerencia vacía', { conflicto: { estrategiaId: 'e1', sugerencia: ' ' } }],
+    ['sugerencia demasiado larga', { conflicto: { estrategiaId: 'e1', sugerencia: 'x'.repeat(401) } }],
+    ['sin campo conflicto', { otro: 1 }],
+  ])('%s: error (el servicio de salud lo deja para revisión manual)', async (_, cuerpo) => {
+    await expect(con(cuerpo).revisar(entrada)).rejects.toMatchObject({ codigo: 'desconocido' })
+  })
+})
+
 describe('primeraOracion', () => {
   it('no corta en la inicial del niño o niña', () => {
     expect(primeraOracion('T. se calma cuando se mueve. Lo vimos tres veces.')).toBe('T. se calma cuando se mueve.')
