@@ -155,6 +155,11 @@ describe.skipIf(!API)('contrato con la API real', () => {
     ['salud', 'indicaciones', () => comparar('soto@neurored.test', salud.indicaciones, mockSalud.indicaciones)],
     ['salud', 'cuenta', () => comparar('soto@neurored.test', salud.cuenta, mockSalud.cuenta)],
     ['familia', 'permisos', () => comparar('marcela@neurored.test', familia.permisos, mockFamilia.permisos)],
+    ['familia', 'inicio', () => comparar('marcela@neurored.test', familia.inicio, mockFamilia.inicio)],
+    ['familia', 'tareas', () => comparar('marcela@neurored.test', familia.tareas, mockFamilia.tareas)],
+    ['familia', 'glosario', () => comparar('marcela@neurored.test', familia.glosario, mockFamilia.glosario)],
+    ['familia', 'cápsulas', () => comparar('marcela@neurored.test', familia.capsulas, mockFamilia.capsulas)],
+    ['familia', 'cuenta', () => comparar('marcela@neurored.test', familia.cuenta, mockFamilia.cuenta)],
   ]
 
   it.each(casos)('%s · %s', async (_, __, caso) => {
@@ -205,6 +210,18 @@ describe.skipIf(!API)('contrato con la API real', () => {
     const d = [
       ...(await comparar(rodrigo, () => docente.estudiante(realD), () => mockDocente.estudiante(fictD))).diferencias,
       ...(await comparar(soto, () => salud.evolucion(realS, 'todo'), () => mockSalud.evolucion(fictS, 'todo'))).diferencias,
+    ]
+    expect(d.join(SALTO)).toBe('')
+  })
+
+  it('familia · tarea de hoy, informe, término y cápsula', async () => {
+    const yo = 'marcela@neurored.test'
+    const ini = await comparar(yo, familia.inicio, mockFamilia.inicio)
+    const d = [
+      ...(await comparar(yo, () => familia.tarea(ini.real.tareaHoy!.id), () => mockFamilia.tarea(ini.ficticio.tareaHoy!.id))).diferencias,
+      ...(await comparar(yo, () => familia.informe(ini.real.informe!.id), () => mockFamilia.informe(ini.ficticio.informe!.id))).diferencias,
+      ...(await comparar(yo, () => familia.termino('regulacion'), () => mockFamilia.termino('regulacion'))).diferencias,
+      ...(await comparar(yo, () => familia.capsula('cap-anticipar'), () => mockFamilia.capsula('cap-anticipar'))).diferencias,
     ]
     expect(d.join(SALTO)).toBe('')
   })

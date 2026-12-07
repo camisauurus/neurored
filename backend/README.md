@@ -62,6 +62,14 @@ Los mismos del frontend (`marcela@`, `daniela@`, `rodrigo@`, `soto@`, `admin@neu
 | `POST /api/auth/renovar` | Todos | Rota la cookie de renovación y entrega un token de acceso nuevo |
 | `POST /api/auth/salir` | Todos | Revoca la sesión |
 | `GET /api/yo` | Con sesión | Usuario actual (misma forma que `Usuario` del frontend) |
+| `GET /api/familia/inicio` | Cuidador | Tarea de hoy, informe nuevo, próxima sesión y cápsula recomendada (B01) |
+| `GET /api/familia/tareas` · `GET …/:id` | Cuidador | Tareas de la semana y anteriores; detalle con pasos y términos (B02, B09) |
+| `POST /api/familia/tareas/:id/registros` | Cuidador | Cómo le fue (hasta 6 días atrás; se corrige el propio; si ya registró otra persona ese día, `409`) (B03–B05) |
+| `GET /api/familia/informes/:id` | Cuidador | Informe aprobado por la terapeuta; abrirlo lo marca como leído (B06–B08) |
+| `GET /api/familia/glosario` · `GET …/:id` · `POST …/:id/guardar` | Cuidador | Glosario en palabras simples (B10–B11) |
+| `GET /api/familia/capsulas` · `GET …/:id` · `POST …/:id/opinion` | Cuidador | Cápsulas educativas; abrirla la marca como vista (B12–B14) |
+| `POST /api/familia/ayuda/urgente` · `POST /api/familia/dudas` | Cuidador | Avisan a la terapeuta responsable como alerta (urgencias sin repetir en 10 min) (B15–B17) |
+| `GET /api/familia/cuenta` · `POST /api/familia/perfil-lectura` | Cuidador | Cuenta, permisos y cómo prefiere leer los informes (B18–B19) |
 | `GET /api/familia/permisos` | Representante legal | Permisos de escuela y salud de su hijo o hija (B20) |
 | `POST /api/familia/permisos/:id/revocar` | Representante legal | Revoca y avisa a la terapeuta (B22–B23) |
 | `POST /api/familia/permisos/:id/autorizar` | Representante legal | Vuelve a autorizar |
@@ -93,7 +101,7 @@ Las respuestas de error tienen un código estable igual al del frontend (`fronte
 
 ## Seguridad implementada
 
-- **Denegar por defecto, en dos barreras.** El servicio revisa rol + vínculo vigente + consentimiento activo (`src/modulos/acceso/politica.ts`), y la base de datos aplica la misma regla con **Row Level Security** (`db/migraciones/002_seguridad_filas.sql`): cada transacción corre como `neurored_app` con `app.usuario_id`, así que aunque el backend tenga un error no se entregan filas ajenas. Administración nunca ve datos clínicos individuales. Para el docente la base es más estrecha (`005_docente.sql`, políticas `RESTRICTIVE`): solo lee sus observaciones del aula, las orientaciones aprobadas dirigidas a él y sus propios vínculos y consentimientos; nunca sesiones, propuestas, traducciones, alertas ni el resto del plan. Salud tiene la suya (`006_salud.sql`): lee el plan y la evolución pero no los modifica, solo escribe sus propias indicaciones, de las alertas ve solo las de sus indicaciones y no ve propuestas, traducciones, orientaciones, documentos ni consentimientos ajenos. Los textos que escribe la familia en el hogar no salen del servicio de salud (la base aún no restringe esa columna).
+- **Denegar por defecto, en dos barreras.** El servicio revisa rol + vínculo vigente + consentimiento activo (`src/modulos/acceso/politica.ts`), y la base de datos aplica la misma regla con **Row Level Security** (`db/migraciones/002_seguridad_filas.sql`): cada transacción corre como `neurored_app` con `app.usuario_id`, así que aunque el backend tenga un error no se entregan filas ajenas. Administración nunca ve datos clínicos individuales. Para el docente la base es más estrecha (`005_docente.sql`, políticas `RESTRICTIVE`): solo lee sus observaciones del aula, las orientaciones aprobadas dirigidas a él y sus propios vínculos y consentimientos; nunca sesiones, propuestas, traducciones, alertas ni el resto del plan. Salud tiene la suya (`006_salud.sql`): lee el plan y la evolución pero no los modifica, solo escribe sus propias indicaciones, de las alertas ve solo las de sus indicaciones y no ve propuestas, traducciones, orientaciones, documentos ni consentimientos ajenos. Los textos que escribe la familia en el hogar no salen del servicio de salud (la base aún no restringe esa columna). La familia (`007_familia.sql`) lee el plan sin modificarlo, solo ve informes aprobados y registros marcados como visibles para ella, escribe y corrige solo sus propios registros del hogar, crea solo sus alertas (urgencia, duda, permiso) y nunca ve propuestas, orientaciones, documentos ni alertas del Orquestador; marcar un informe como leído pasa por la función `nr_marcar_informe_leido`.
 - **Identidad (NIST SP 800-63B).** Claves de 12 caracteres o más con Argon2id; 2 pasos obligatorio para terapeutas, salud y administración; bloqueo de 15 minutos tras 5 intentos fallidos (clave o código); mismo error si la cuenta no existe o está desactivada.
 - **Sesiones.** Token de acceso de 15 minutos (solo en memoria del frontend) y cookie de renovación `HttpOnly`, `SameSite=Strict`, `Secure` en producción, que rota en cada uso; reutilizar una vieja revoca toda la sesión. 15 minutos sin uso cierran la sesión. Una cuenta desactivada pierde el acceso de inmediato.
 - **Entradas.** Todo cuerpo y parámetro se valida con Zod; identificadores UUID; tope de 64 KB por petición.
@@ -104,11 +112,11 @@ Las respuestas de error tienen un código estable igual al del frontend (`fronte
 
 ## Conexión con el frontend
 
-El frontend llama a `/api/...` en el mismo origen: en desarrollo, el proxy de Vite reenvía `/api` a `http://127.0.0.1:3001`, así la cookie `SameSite=Strict` funciona sin CORS. Falta implementar `frontend/src/api/http/` con los mismos servicios que `src/api/mock/` (ver el README del frontend).
+El frontend llama a `/api/...` en el mismo origen: en desarrollo, el proxy de Vite reenvía `/api` a `http://127.0.0.1:3001`, así la cookie `SameSite=Strict` funciona sin CORS. Los servicios de `frontend/src/api/http/` tienen las mismas firmas que `src/api/mock/` (ver el README del frontend).
 
 ## Pendiente (siguientes sprints)
 
-- Servicios de familia (tareas, informes) y administración, con los mismos contratos que los mocks del frontend.
+- Servicios de administración y recuperación de clave, con los mismos contratos que los mocks del frontend.
 - Búsqueda semántica (RAG) de los agentes y la tabla `fragmento` con pgvector (`003_vectores.sql` se omite si la extensión no está instalada).
 - Alta de 2 pasos para cuentas nuevas (código QR) y recuperación de clave por correo.
 - Cifrado por campo (AES-256-GCM) de diagnósticos y medicación.
