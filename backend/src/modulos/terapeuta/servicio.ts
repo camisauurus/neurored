@@ -11,6 +11,7 @@ import {
   type TipoFuente,
 } from '../agentes/analista.ts'
 import { auditar } from '../auditoria/auditoria.ts'
+import { buscadorTextoCompleto, seleccionarRegistros, type BuscadorRegistros } from '../busqueda/busqueda.ts'
 import { aDto, fechaHoraLocal, hoyLocal, usuarioPorId } from '../auth/usuarios.ts'
 import type { NinoDto } from '../familia/permisos.ts'
 import {
@@ -76,6 +77,12 @@ export interface DatosSesion {
 
 export type { BorradorFamilia }
 
+/** Tipo de `registro` que corresponde a cada fuente que elige la terapeuta (el hogar va aparte). */
+const TIPO_REGISTRO: Record<Exclude<TipoFuente, 'hogar'>, EntradaAnalista['registros'][number]['tipo']> = {
+  sesion: 'sesion',
+  escuela: 'observacion_escolar',
+  salud: 'indicacion_salud',
+}
 const sinPermiso = () => new ConfirmarYLanzar(new ApiError('sin_permiso'))
 const yaDecidida = () => new ApiError('ya_decidida')
 const invalido = (motivo: string) => new ApiError('datos_invalidos', { motivo })
@@ -182,7 +189,12 @@ async function lineaDeTiempo(c: Cliente, planId: string): Promise<ItemRegistro[]
 
 // ---------- Servicio ----------
 
-export function crearServicioTerapeuta(pool: Pool, analista: AgenteAnalista, traductor: AgenteTraductor = traductorSimulado) {
+export function crearServicioTerapeuta(
+  pool: Pool,
+  analista: AgenteAnalista,
+  traductor: AgenteTraductor = traductorSimulado,
+  buscador: BuscadorRegistros = buscadorTextoCompleto,
+) {
   const como = <T>(actor: Actor, fn: (c: Cliente) => Promise<T>) => comoUsuario(pool, actor.id, fn)
 
   async function docenteConPermiso(c: Cliente, ninoId: string): Promise<{ id: string; nombre: string } | null> {
@@ -509,10 +521,12 @@ export function crearServicioTerapeuta(pool: Pool, analista: AgenteAnalista, tra
           'SELECT id, disciplina, titulo, descripcion FROM estrategia WHERE plan_id = $1 AND activa ORDER BY creada_en',
           [planId],
         )
-        const registros = await c.query<{ id: string; tipo: EntradaAnalista['registros'][number]['tipo']; disciplina: string | null; fecha: Date; detalle: string }>(
-          'SELECT id, tipo, disciplina, fecha, detalle FROM registro WHERE plan_id = $1 ORDER BY fecha DESC',
-          [planId],
+        const todos = await c.query<{ id: string; tipo: EntradaAnalista['registros'][number]['tipo']; disciplina: string | null; fecha: Date; detalle: string }>(
+          'SELECT id, tipo, disciplina, fecha, detalle FROM registro WHERE plan_id = $1 AND tipo = ANY($2::tipo_registro[]) ORDER BY fecha DESC',
+          [planId, datos.fuentes.flatMap((f) => (f === 'hogar' ? [] : [TIPO_REGISTRO[f]]))],
         )
+        // Recuperación (RAG): los registros más relacionados con la pregunta y los recientes de cada tipo.
+        const registros = { rows: seleccionarRegistros(todos.rows, await buscador.rangos(c, planId, pregunta)) }
         const hogar = await c.query<{ id: string; fecha: string; resultado: EntradaAnalista['hogar'][number]['resultado'] }>(
           `SELECT rh.id, to_char(rh.fecha, 'YYYY-MM-DD') AS fecha, rh.resultado FROM registro_hogar rh
            JOIN tarea_hogar t ON t.id = rh.tarea_id JOIN estrategia e ON e.id = t.estrategia_id
