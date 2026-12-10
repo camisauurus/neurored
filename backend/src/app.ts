@@ -12,7 +12,7 @@ import { crearServicioAuth, SESION_MAX_HORAS, type SesionEmitida } from './modul
 import { crearServicioCuenta } from './modulos/auth/cuenta.ts'
 import { CLAVE_MAX } from './modulos/auth/credenciales.ts'
 import { crearServicioAdmin, PERIODOS_IMPACTO } from './modulos/admin/servicio.ts'
-import { correoConsola, correoDesactivado, type Correo } from './modulos/correo/correo.ts'
+import { correoConsola, correoDesactivado, correoSmtp, type Correo } from './modulos/correo/correo.ts'
 import { DURACION_PRE_2_PASOS_S, verificarAcceso } from './modulos/auth/tokens.ts'
 import { crearServicioPermisos } from './modulos/familia/permisos.ts'
 import {
@@ -35,6 +35,7 @@ import {
   PARTICIPACIONES,
 } from './modulos/docente/servicio.ts'
 import { orquestadorSimulado, type AgenteOrquestador } from './modulos/agentes/orquestador.ts'
+import { CLAVE_DESARROLLO, crearCifrador, listaClaves } from './modulos/cifrado/cifrado.ts'
 import { crearServicioSalud, MAX_INDICACION, PERIODOS, TIPOS_INDICACION } from './modulos/salud/servicio.ts'
 import { crearServicioTerapeuta, MAX_PREGUNTA, MAX_RESPUESTA_SESION, MOTIVOS_RECHAZO, type MotivoRechazo } from './modulos/terapeuta/servicio.ts'
 
@@ -136,7 +137,12 @@ export interface OpcionesApp {
 }
 
 export function construirApp(
-  config: Pick<Config, 'JWT_SECRETO' | 'FRONTEND_ORIGEN' | 'PRODUCCION'> & Partial<Pick<Config, 'APP_URL' | 'CORREO_MODO'>>,
+  config: Pick<Config, 'JWT_SECRETO' | 'FRONTEND_ORIGEN' | 'PRODUCCION'> & Partial<
+    Pick<
+      Config,
+      'APP_URL' | 'CORREO_MODO' | 'CLAVE_CIFRADO' | 'CLAVES_CIFRADO_ANTERIORES' | 'SMTP_HOST' | 'SMTP_PUERTO' | 'SMTP_USUARIO' | 'SMTP_CLAVE' | 'CORREO_REMITENTE'
+    >
+  >,
   pool: Pool,
   opciones: OpcionesApp = {},
 ): FastifyInstance {
@@ -149,14 +155,26 @@ export function construirApp(
 
   const auth = crearServicioAuth(pool, config.JWT_SECRETO)
   const modoCorreo = config.CORREO_MODO ?? (config.PRODUCCION ? 'desactivado' : 'consola')
-  const correo = opciones.correo ?? (modoCorreo === 'consola' ? correoConsola : correoDesactivado)
+  const smtp =
+    !opciones.correo && modoCorreo === 'smtp'
+      ? correoSmtp({
+          host: config.SMTP_HOST!,
+          puerto: config.SMTP_PUERTO ?? 587,
+          usuario: config.SMTP_USUARIO,
+          clave: config.SMTP_CLAVE,
+          remitente: config.CORREO_REMITENTE!,
+        })
+      : null
+  const correo = opciones.correo ?? smtp ?? (modoCorreo === 'consola' ? correoConsola : correoDesactivado)
   const cuentas = crearServicioCuenta(pool, config.JWT_SECRETO, correo, (config.APP_URL ?? config.FRONTEND_ORIGEN).replace(/\/$/, ''))
   const admin = crearServicioAdmin(pool, cuentas)
   const permisos = crearServicioPermisos(pool)
   const familia = crearServicioFamilia(pool)
   const docente = crearServicioDocente(pool)
-  const salud = crearServicioSalud(pool, opciones.orquestador ?? orquestadorSimulado)
-  const terapeuta = crearServicioTerapeuta(pool, opciones.analista ?? analistaSimulado, opciones.traductor ?? traductorSimulado)
+  if (config.PRODUCCION && !config.CLAVE_CIFRADO) throw new Error('En producción CLAVE_CIFRADO es obligatoria')
+  const cifrador = crearCifrador(config.CLAVE_CIFRADO ?? CLAVE_DESARROLLO, listaClaves(config.CLAVES_CIFRADO_ANTERIORES))
+  const salud = crearServicioSalud(pool, opciones.orquestador ?? orquestadorSimulado, cifrador)
+  const terapeuta = crearServicioTerapeuta(pool, opciones.analista ?? analistaSimulado, opciones.traductor ?? traductorSimulado, cifrador)
 
   void app.register(helmet, {
     contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
@@ -441,6 +459,9 @@ export function construirApp(
     })
     privado.get(`${A}/cuenta`, async (req) => admin.cuenta(req.actor!))
   })
+
+  // Cierra las conexiones SMTP abiertas al detener la API.
+  if (smtp) app.addHook('onClose', async () => smtp.cerrar())
 
   return app
 }
