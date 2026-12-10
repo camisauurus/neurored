@@ -138,6 +138,26 @@ Las respuestas de error tienen un código estable igual al del frontend (`fronte
 
 El frontend llama a `/api/...` en el mismo origen: en desarrollo, el proxy de Vite reenvía `/api` a `http://127.0.0.1:3001`, así la cookie `SameSite=Strict` funciona sin CORS. Los servicios de `frontend/src/api/http/` tienen las mismas firmas que `src/api/mock/` (ver el README del frontend).
 
+## Producción
+
+`compose.yaml` es solo para demostración. En un servidor real:
+
+- **`PRODUCCION=true`.** Activa las cookies `Secure` y HSTS, deja el correo en `desactivado` salvo que se configure `smtp`, y hace que la semilla y `db:migrate --reset` se nieguen a correr.
+- **Secretos solo en el entorno del servidor, nunca en el repositorio:**
+  - `JWT_SECRETO`: 32 caracteres aleatorios o más (`openssl rand -base64 48`).
+  - `CLAVE_CIFRADO`: obligatoria (`openssl rand -base64 32`). Guárdela aparte de los respaldos de la base: sin ella no se leen los datos de salud, y con ella junto al respaldo el cifrado no protege nada.
+  - `AGENTES_CLAVE`: la misma en la API y en el servicio de agentes.
+- **HTTPS delante de la API y del frontend** (por ejemplo nginx con TLS), con `FRONTEND_ORIGEN` y `APP_URL` en `https://`. La API sigue escuchando en `127.0.0.1` (`HOST`).
+  - El proxy debe sobrescribir `X-Forwarded-For` con `$remote_addr`.
+  - Si el proxy está en otra máquina o contenedor, ponga su IP en `PROXY_CONFIABLE`. Si no, todos los usuarios comparten una IP y el límite de ingresos.
+- **PostgreSQL:**
+  - Las migraciones corren con un usuario dueño de las tablas, que no necesita ser superusuario.
+  - La API asume el rol `neurored_app` en cada transacción, así que la seguridad por filas rige igual (ver `002_seguridad_filas.sql`).
+  - En cada despliegue: `npm run db:migrate`. Nunca `db:seed` ni `db:reset`.
+  - Si había indicaciones de salud anteriores a `009_cifrado.sql`, `npm run db:cifrar` una vez.
+- **Agentes:** `AGENTES_URL` en `https://`, o `http://` solo dentro de una red privada de contenedores. El proveedor `anthropic` envía los textos a un servicio externo. Antes de usarlo con datos reales hace falta la autorización de la fundación y un acuerdo de tratamiento de datos; mientras tanto, el proveedor `simulado`.
+- **Correo:** `CORREO_MODO=smtp` con su proveedor (ver «Correo» más arriba) y `npm run correo:prueba` para comprobarlo.
+
 ## Pendiente (siguientes sprints)
 
 - Búsqueda semántica con vectores (pgvector, tabla `fragmento` de `003_vectores.sql`, que se omite si la extensión no está instalada) y un proveedor de embeddings: reemplazaría al adaptador de texto completo de `BuscadorRegistros`. Los documentos PDF (`documento`) aún no se suben ni se fragmentan.
