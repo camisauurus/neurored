@@ -5,7 +5,7 @@
 # y abrir http://localhost:8088 (clave de todas las cuentas: neurored-demo-2026). Levanta PostgreSQL
 # con los datos ficticios de la semilla, la API, el servicio de agentes (simulados, sin modelo de
 # lenguaje) y el frontend. SOLO PARA DEMOSTRACIÓN: las claves de abajo son públicas y la base usa
-# el superusuario de PostgreSQL. No usar con datos reales (ver backend/README, "Producción").
+# el superusuario de PostgreSQL. No usar con datos reales (ver «Producción» en backend/README.md).
 #
 # `docker compose down` lo detiene conservando los datos; `docker compose down -v` los borra y la
 # próxima vez se vuelve a sembrar.
