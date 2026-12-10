@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { z } from 'zod'
-import { claveValida } from './modulos/cifrado/cifrado.ts'
+import { claveValida, listaClaves } from './modulos/cifrado/cifrado.ts'
 
 /** Configuración desde el entorno, validada al iniciar: una variable mal puesta detiene el arranque. */
 const esquema = z.object({
@@ -34,6 +34,11 @@ const esquema = z.object({
   // Clave del cifrado por campo de los datos de salud (32 bytes en base64). Obligatoria en producción;
   // en desarrollo se usa la clave fija de `cifrado.ts`, solo para datos ficticios.
   CLAVE_CIFRADO: z.string().refine(claveValida, 'CLAVE_CIFRADO debe ser de 32 bytes en base64 (openssl rand -base64 32)').optional(),
+  /** Claves anteriores, separadas por comas: solo para leer lo cifrado antes de rotar. */
+  CLAVES_CIFRADO_ANTERIORES: z
+    .string()
+    .refine((v) => listaClaves(v).every(claveValida), 'CLAVES_CIFRADO_ANTERIORES: cada clave debe ser de 32 bytes en base64')
+    .optional(),
 })
   .refine((c) => !c.AGENTES_URL || c.AGENTES_CLAVE, { message: 'AGENTES_URL exige AGENTES_CLAVE', path: ['AGENTES_CLAVE'] })
   .refine((c) => c.CORREO_MODO !== 'smtp' || (c.SMTP_HOST && c.CORREO_REMITENTE), {
@@ -42,6 +47,10 @@ const esquema = z.object({
   })
   .refine((c) => !c.SMTP_USUARIO || c.SMTP_CLAVE, { message: 'SMTP_USUARIO exige SMTP_CLAVE', path: ['SMTP_CLAVE'] })
   .refine((c) => !c.PRODUCCION || c.CLAVE_CIFRADO, { message: 'en producción CLAVE_CIFRADO es obligatoria', path: ['CLAVE_CIFRADO'] })
+  .refine((c) => !listaClaves(c.CLAVES_CIFRADO_ANTERIORES).length || c.CLAVE_CIFRADO, {
+    message: 'CLAVES_CIFRADO_ANTERIORES exige CLAVE_CIFRADO (la clave nueva)',
+    path: ['CLAVE_CIFRADO'],
+  })
 
 export type Config = z.infer<typeof esquema>
 
