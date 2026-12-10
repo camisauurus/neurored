@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CLAVE_DESARROLLO, claveValida, crearCifrador, estaCifrado, PREFIJO } from '../../src/modulos/cifrado/cifrado.ts'
+import { CLAVE_DESARROLLO, claveValida, crearCifrador, estaCifrado, listaClaves, PREFIJO } from '../../src/modulos/cifrado/cifrado.ts'
 import { leerConfig } from '../../src/config.ts'
 
 const c = crearCifrador(CLAVE_DESARROLLO)
@@ -32,6 +32,23 @@ describe('cifrado por campo (AES-256-GCM)', () => {
     expect(() => c.descifrar(`${PREFIJO}AAAA`, 'registro.detalle')).toThrow()
   })
 
+  it('rotación: cifra con la clave nueva y sigue leyendo lo cifrado con las anteriores', () => {
+    const nueva = Buffer.alloc(32, 3).toString('base64')
+    const r = crearCifrador(nueva, [CLAVE_DESARROLLO])
+    const viejo = c.cifrar(TEXTO, 'registro.detalle')
+    expect(r.descifrar(viejo, 'registro.detalle')).toBe(TEXTO)
+    expect(r.conClaveActual(viejo, 'registro.detalle')).toBe(false)
+    const nuevo = r.cifrar(TEXTO, 'registro.detalle')
+    expect(r.conClaveActual(nuevo, 'registro.detalle')).toBe(true)
+    // Lo nuevo ya no lo lee quien solo tiene la clave anterior.
+    expect(() => c.descifrar(nuevo, 'registro.detalle')).toThrow()
+    // La clave anterior no relaja el campo ni la integridad.
+    expect(() => r.descifrar(viejo, 'registro.titulo')).toThrow()
+    expect(() => crearCifrador(nueva, ['corta'])).toThrow(/ANTERIORES/)
+    expect(listaClaves(` ${CLAVE_DESARROLLO} ,, ${nueva}`)).toEqual([CLAVE_DESARROLLO, nueva])
+    expect(listaClaves(undefined)).toEqual([])
+  })
+
   it('exige una clave de 32 bytes en base64', () => {
     expect(claveValida(CLAVE_DESARROLLO)).toBe(true)
     expect(claveValida(Buffer.alloc(16).toString('base64'))).toBe(false)
@@ -45,5 +62,13 @@ describe('cifrado por campo (AES-256-GCM)', () => {
     expect(() => leerConfig({ ...base, PRODUCCION: 'true', CLAVE_CIFRADO: 'corta' })).toThrow(/CLAVE_CIFRADO/)
     expect(leerConfig({ ...base, PRODUCCION: 'true', CLAVE_CIFRADO: Buffer.alloc(32, 1).toString('base64') }).CLAVE_CIFRADO).toBeDefined()
     expect(leerConfig({ ...base }).CLAVE_CIFRADO).toBeUndefined()
+  })
+
+  it('las claves anteriores se validan y exigen la clave nueva', () => {
+    const base = { DATABASE_URL: 'postgres://x', JWT_SECRETO: 'x'.repeat(32) }
+    const k = (n: number) => Buffer.alloc(32, n).toString('base64')
+    expect(() => leerConfig({ ...base, CLAVES_CIFRADO_ANTERIORES: k(1) })).toThrow(/CLAVE_CIFRADO/)
+    expect(() => leerConfig({ ...base, CLAVE_CIFRADO: k(2), CLAVES_CIFRADO_ANTERIORES: `${k(1)},corta` })).toThrow(/ANTERIORES/)
+    expect(leerConfig({ ...base, CLAVE_CIFRADO: k(2), CLAVES_CIFRADO_ANTERIORES: `${k(1)}, ${k(3)}` }).CLAVES_CIFRADO_ANTERIORES).toBeDefined()
   })
 })

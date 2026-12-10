@@ -6,6 +6,7 @@ import { codigoTotpActual } from '../../src/modulos/auth/credenciales.ts'
 import { hoyLocal } from '../../src/modulos/auth/usuarios.ts'
 import { migrar } from '../../scripts/migrar.ts'
 import { cifrarExistentes } from '../../scripts/cifrar-existentes.ts'
+import { rotarClave } from '../../scripts/rotar-clave.ts'
 import { sumarDias } from '../../scripts/semilla-terapeuta.ts'
 import { CLAVE_DESARROLLO, crearCifrador } from '../../src/modulos/cifrado/cifrado.ts'
 import { CLAVE_DEMO, SECRETO_TOTP_DEMO, sembrar, type Semilla } from '../../scripts/semilla.ts'
@@ -201,6 +202,57 @@ describe('salud: indicaciones y Agente Orquestador', () => {
       expect(await cifrarExistentes(c, cifrador)).toEqual({ registros: 0, alertas: 0 })
       const validas = await c.query("SELECT conname FROM pg_constraint WHERE conname IN ('registro_salud_cifrada', 'alerta_indicacion_cifrada') AND convalidated")
       expect(validas.rowCount).toBe(2)
+    } finally {
+      c.release()
+    }
+  })
+
+  it('db:rotar-clave recifra todo con la clave nueva, sin cambiar nada si falta la anterior', async () => {
+    const nueva = Buffer.alloc(32, 9).toString('base64')
+    const c = await pool.connect()
+    try {
+      const total = {
+        registros: Number((await c.query("SELECT count(*) FROM registro WHERE tipo = 'indicacion_salud'")).rows[0].count),
+        alertas: Number((await c.query("SELECT count(*) FROM alerta WHERE conflicto ? 'indicacion'")).rows[0].count),
+      }
+      expect(total.registros).toBeGreaterThan(0)
+      expect(total.alertas).toBeGreaterThan(0)
+      const foto = async () => (await c.query("SELECT titulo, detalle FROM registro WHERE tipo = 'indicacion_salud' ORDER BY id")).rows
+
+      // Sin la clave anterior no se puede leer lo guardado: falla y no cambia nada.
+      const antes = await foto()
+      await expect(rotarClave(c, crearCifrador(nueva))).rejects.toThrow(/ninguna clave/)
+      expect(await foto()).toEqual(antes)
+
+      // Con la anterior: revisar solo cuenta; rotar recifra todo y se puede repetir.
+      const rotador = crearCifrador(nueva, [CLAVE_DESARROLLO])
+      expect(await rotarClave(c, rotador, { revisar: true })).toEqual(total)
+      expect(await foto()).toEqual(antes)
+      expect(await rotarClave(c, rotador)).toEqual(total)
+      expect(await rotarClave(c, rotador)).toEqual({ registros: 0, alertas: 0 })
+
+      // Ya basta la clave nueva sola; la de desarrollo ya no lee nada.
+      const soloNueva = crearCifrador(nueva)
+      for (const f of await foto()) {
+        expect(soloNueva.conClaveActual(f.titulo, 'registro.titulo') && soloNueva.conClaveActual(f.detalle, 'registro.detalle')).toBe(true)
+        expect(() => cifrador.descifrar(f.detalle, 'registro.detalle')).toThrow()
+      }
+      const alerta = (await c.query("SELECT conflicto->>'indicacion' AS i FROM alerta WHERE conflicto ? 'indicacion' LIMIT 1")).rows[0]
+      expect(soloNueva.descifrar(alerta.i, 'alerta.indicacion').length).toBeGreaterThan(0)
+
+      // La API, con la clave nueva y la anterior en el entorno, sigue leyendo durante la rotación.
+      const durante = construirApp({ ...config, CLAVE_CIFRADO: nueva, CLAVES_CIFRADO_ANTERIORES: CLAVE_DESARROLLO }, pool, { limiteAuthPorMinuto: 10_000 })
+      try {
+        const r = await durante.inject({ method: 'GET', url: `${S}/indicaciones`, headers: { authorization: `Bearer ${tokens.soto}` } })
+        expect(r.statusCode, r.body).toBe(200)
+        expect(r.body).not.toContain('nrc1:')
+        expect(r.json().map((i: { titulo: string }) => i.titulo)).toContain('Ajuste de dosis por la mañana')
+      } finally {
+        await durante.close()
+      }
+
+      // Vuelta a la clave de desarrollo para el resto de las pruebas (rotar en sentido inverso).
+      expect(await rotarClave(c, crearCifrador(CLAVE_DESARROLLO, [nueva]))).toEqual(total)
     } finally {
       c.release()
     }
