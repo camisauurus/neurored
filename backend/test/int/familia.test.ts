@@ -210,6 +210,33 @@ describe('ayuda y cuenta (B16–B23)', () => {
     expect((await pool.query("SELECT tema FROM duda WHERE texto LIKE '%patio%'")).rows).toEqual([{ tema: 'tarea' }])
   })
 
+  it('la encuesta breve se pide una vez cada 30 días y guarda solo los puntajes', async () => {
+    expect((await get('marcela', `${F}/inicio`)).json().encuestaPendiente).toBe(true)
+    for (const malo of [{ comprension: 0, carga: 3 }, { comprension: 3, carga: 6 }, { comprension: 2.5, carga: 3 }, { comprension: 3 }, {}]) {
+      expect((await post('marcela', `${F}/encuesta`, malo)).statusCode).toBe(400)
+    }
+    const r = await post('marcela', `${F}/encuesta`, { comprension: 4, carga: 2 })
+    expect(r.statusCode, r.body).toBe(201)
+    expect(r.json().respondidaEn).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+    expect((await get('marcela', `${F}/inicio`)).json().encuestaPendiente).toBe(false)
+    // Un segundo envío (doble toque u otra pestaña) no deja dos respuestas.
+    const dos = await post('marcela', `${F}/encuesta`, { comprension: 1, carga: 5 })
+    expect(dos.statusCode).toBe(409)
+    expect(dos.json().error).toBe('ya_decidida')
+    const filas = await pool.query(`SELECT nino_id, comprension, carga FROM encuesta_familia WHERE autor_id = (SELECT id FROM usuario WHERE email = 'marcela@neurored.test')`)
+    expect(filas.rows).toEqual([{ nino_id: s.ninos.n1, comprension: 4, carga: 2 }])
+    // La auditoría registra que respondió, no qué respondió.
+    const aud = await pool.query(`SELECT detalle FROM auditoria WHERE accion = 'familia.encuesta' AND actor_id = (SELECT id FROM usuario WHERE email = 'marcela@neurored.test')`)
+    expect(aud.rows).toHaveLength(1)
+    expect(JSON.stringify(aud.rows[0].detalle ?? {})).not.toMatch(/comprension|carga/)
+    // Pasados 30 días se vuelve a pedir.
+    await pool.query(`UPDATE encuesta_familia SET respondida_en = now() - interval '31 days' WHERE autor_id = (SELECT id FROM usuario WHERE email = 'marcela@neurored.test')`)
+    expect((await get('marcela', `${F}/inicio`)).json().encuestaPendiente).toBe(true)
+    // Otros roles no responden, y una familia sin tareas ni informes no la ve.
+    expect((await post('daniela', `${F}/encuesta`, { comprension: 3, carga: 3 })).statusCode).toBe(403)
+    expect((await get('jorge', `${F}/inicio`)).json().encuestaPendiente).toBe(false)
+  })
+
   it('Mi cuenta muestra el perfil de lectura y lo guarda', async () => {
     const c = (await get('marcela', `${F}/cuenta`)).json()
     expect(c).toMatchObject({
@@ -317,5 +344,80 @@ describe('barrera de la base para la familia', () => {
     ).toBe(0)
     // Sí ve lo que registró Marcela (es la misma familia).
     expect((await como(padre, 'SELECT 1 FROM registro_hogar')).length).toBeGreaterThan(0)
+  })
+})
+
+describe('Agente Acompañante (HU05)', () => {
+  const url = () => `${F}/tareas/${s.terapeuta['t-pausa']}/acompanante`
+
+  it('responde una duda práctica con la tarea aprobada, sin guardar la pregunta', async () => {
+    const r = await post('marcela', url(), { pregunta: '¿Qué hago si no quiere hacerla? (texto privado)' })
+    expect(r.statusCode, r.body).toBe(200)
+    expect(r.json()).toMatchObject({ derivar: 'no', respuesta: expect.stringContaining('primer paso') })
+    const aud = await pool.query("SELECT detalle FROM auditoria WHERE accion = 'familia.acompanante' ORDER BY id DESC LIMIT 1")
+    expect(aud.rows[0].detalle).toEqual({ derivar: 'no', origen: 'agente' })
+    expect(JSON.stringify(aud.rows[0])).not.toContain('privado')
+  })
+
+  it('una pregunta de riesgo no llega al agente; si el agente falla, se ofrece la terapeuta', async () => {
+    const entradas: unknown[] = []
+    let falla = false
+    const espia = construirApp({ JWT_SECRETO: 'prueba-'.repeat(8), FRONTEND_ORIGEN: ORIGEN, PRODUCCION: false }, pool, {
+      limiteAuthPorMinuto: 10_000,
+      acompanante: {
+        async responder(e) {
+          entradas.push(e)
+          if (falla) throw new Error('caído')
+          return { respuesta: 'Haga solo el primer paso.', derivar: 'no' }
+        },
+      },
+    })
+    const enEspia = (pregunta: string) =>
+      espia.inject({ method: 'POST', url: url(), payload: { pregunta }, headers: { authorization: `Bearer ${tokens.marcela}`, origin: ORIGEN } })
+    try {
+      const urgente = (await enEspia('Se golpea la cabeza cuando lo intento')).json()
+      expect(urgente).toMatchObject({ derivar: 'urgente', respuesta: expect.stringContaining('Necesito ayuda ahora') })
+      expect((await enEspia('¿Le doy el remedio antes de la pausa?')).json().derivar).toBe('terapeuta')
+      expect(entradas).toHaveLength(0)
+
+      expect((await enEspia('¿Qué hago si se aburre?')).json()).toEqual({ respuesta: 'Haga solo el primer paso.', derivar: 'no' })
+      // Al agente le llega la tarea, la inicial y los resultados; nunca lo que escribió la familia.
+      const e = entradas[0] as { nino: object; resultados: object[]; tarea: { titulo: string } }
+      expect(e.nino).toEqual({ inicial: 'T.', edad: expect.any(Number) })
+      expect(e.tarea.titulo).toBe('Pausa de movimiento antes de las tareas')
+      expect(e.resultados.length).toBeGreaterThan(0)
+      expect(JSON.stringify(e)).not.toMatch(/Se sentó|Marcela|privado/)
+
+      falla = true
+      expect((await enEspia('¿Qué hago si se aburre?')).json()).toMatchObject({ derivar: 'terapeuta', respuesta: expect.stringContaining('terapeuta') })
+      const aud = await pool.query("SELECT detalle FROM auditoria WHERE accion = 'familia.acompanante' ORDER BY id DESC LIMIT 1")
+      expect(aud.rows[0].detalle).toEqual({ derivar: 'terapeuta', origen: 'sin_agente' })
+    } finally {
+      await espia.close()
+    }
+  })
+
+  it('valida la pregunta y la tarea; nadie más lo usa', async () => {
+    expect((await post('marcela', url(), { pregunta: 'x'.repeat(301) })).statusCode).toBe(400)
+    expect((await post('marcela', url(), { pregunta: 'ab' })).statusCode).toBe(400)
+    expect((await post('marcela', `${F}/tareas/${s.familia['t-rutina']}/acompanante`, { pregunta: '¿Cómo la hago?' })).statusCode).toBe(400)
+    expect((await post('jorge', url(), { pregunta: '¿Cómo la hago?' })).statusCode).toBe(403)
+    expect((await post('daniela', url(), { pregunta: '¿Cómo la hago?' })).statusCode).toBe(403)
+  })
+
+  it('tiene su propio límite de preguntas por minuto', async () => {
+    const otra = construirApp({ JWT_SECRETO: 'prueba-'.repeat(8), FRONTEND_ORIGEN: ORIGEN, PRODUCCION: false }, pool, { limiteAuthPorMinuto: 10_000 })
+    try {
+      const estados: number[] = []
+      for (let i = 0; i < 11; i++)
+        estados.push(
+          (await otra.inject({ method: 'POST', url: url(), payload: { pregunta: '¿Cuánto dura?' }, headers: { authorization: `Bearer ${tokens.marcela}`, origin: ORIGEN } }))
+            .statusCode,
+        )
+      expect(estados.slice(0, 10).every((x) => x === 200)).toBe(true)
+      expect(estados[10]).toBe(429)
+    } finally {
+      await otra.close()
+    }
   })
 })

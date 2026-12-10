@@ -1,6 +1,16 @@
 import { comoUsuario, ConfirmarYLanzar, type Cliente, type Pool } from '../../db.ts'
 import { ApiError } from '../../errores.ts'
 import { exigirAccesoNino, registrarDenegacion, type Actor } from '../acceso/repositorio.ts'
+import {
+  MAX_PREGUNTA,
+  MIN_PREGUNTA,
+  respuestaFija,
+  riesgo,
+  SIN_AGENTE,
+  type AgenteAcompanante,
+  type EntradaAcompanante,
+  type RespuestaAcompanante,
+} from '../agentes/acompanante.ts'
 import { auditar } from '../auditoria/auditoria.ts'
 import { aDto, hoyLocal, usuarioPorId, type UsuarioDto } from '../auth/usuarios.ts'
 import { COLS_TRADUCCION, compacto, DISCIPLINAS, traduccionDto, ts, type FilaTraduccion } from '../terapeuta/dto.ts'
@@ -26,6 +36,8 @@ export const MINUTOS_SEMANA = [5, 15, 30] as const
 const VENTANA_URGENCIA_MIN = 10
 /** La familia puede registrar el resultado de hoy o de los 6 días anteriores (la "semana"). */
 const DIAS_ATRAS = 6
+/** La encuesta breve de comprensión y carga se pide una vez cada 30 días. */
+export const DIAS_ENCUESTA = 30
 
 export type Resultado = (typeof RESULTADOS)[number]
 export type TemaDuda = (typeof TEMAS_DUDA)[number]
@@ -170,7 +182,7 @@ interface Contexto {
   parentesco: string | null
 }
 
-export function crearServicioFamilia(pool: Pool) {
+export function crearServicioFamilia(pool: Pool, acompanante: AgenteAcompanante) {
   const como = <T>(actor: Actor, fn: (c: Cliente) => Promise<T>) => comoUsuario(pool, actor.id, fn)
 
   /** Niño o niña de la persona cuidadora (en el MVP, uno por cuenta). Otro rol o sin vínculo: "sin permiso", auditado. */
@@ -304,6 +316,15 @@ export function crearServicioFamilia(pool: Pool) {
     return r.rows[0]
   }
 
+  /** ¿Respondió la encuesta de este niño o niña en los últimos 30 días? */
+  async function encuestaReciente(c: Cliente, autorId: string, ninoId: string): Promise<boolean> {
+    const r = await c.query(
+      `SELECT 1 FROM encuesta_familia WHERE autor_id = $1 AND nino_id = $2 AND respondida_en > now() - make_interval(days => $3) LIMIT 1`,
+      [autorId, ninoId, DIAS_ENCUESTA],
+    )
+    return r.rowCount === 1
+  }
+
   return {
     // ---------- Inicio (B01–B03) ----------
 
@@ -323,6 +344,7 @@ export function crearServicioFamilia(pool: Pool) {
         const o = objetivo.rows[0]
         const informe = informes[0] ?? null
         const tareaHoy = deHoy(tareas, semana, hoy)[0] ?? null
+        const vacio = tareas.length === 0 && !informe
         return {
           nino: ctx.nino,
           tareaHoy: tareaHoy ? tareaDto(tareaHoy, ctx.nino.id) : null,
@@ -333,7 +355,9 @@ export function crearServicioFamilia(pool: Pool) {
           terminosInforme: informe ? await terminos(c, informe.terminos_glosario) : [],
           capsula: await recomendada(c),
           proximaSesion: await proximaSesion(c, ctx.planId, ctx.nino.id),
-          vacio: tareas.length === 0 && !informe,
+          // Sin nada que hacer en casa todavía, no hay sobre qué preguntar.
+          encuestaPendiente: !vacio && !(await encuestaReciente(c, actor.id, ctx.nino.id)),
+          vacio,
         }
       }),
 
@@ -425,6 +449,62 @@ export function crearServicioFamilia(pool: Pool) {
           proximaSesion: (await proximaSesion(c, ctx.planId, ctx.nino.id))?.inicio ?? null,
         }
       }),
+
+    /**
+     * Agente Acompañante (HU05): responde una duda práctica sobre una tarea activa. La pregunta y la
+     * respuesta no se guardan; en la auditoría solo queda cómo terminó (derivar y origen). Si la duda
+     * es de riesgo o clínica, la responde una regla fija sin consultar al agente; si el agente no
+     * responde, se ofrece enviarla a la terapeuta.
+     */
+    preguntarAcompanante: async (actor: Actor, id: string, pregunta: string): Promise<RespuestaAcompanante> => {
+      const texto = pregunta.trim()
+      if (texto.length < MIN_PREGUNTA || texto.length > MAX_PREGUNTA) throw invalido('pregunta')
+      const { entrada, ninoId } = await como(actor, async (c) => {
+        const ctx = await contexto(c, actor, 'familia.acompanante')
+        const t = await tareaPropia(c, actor, ctx, id)
+        if (!t.activa) throw invalido('tarea_terminada')
+        const hoy = hoyLocal()
+        const res = await c.query<{ fecha: string; resultado: Resultado }>(
+          `SELECT to_char(fecha, 'YYYY-MM-DD') AS fecha, resultado FROM registro_hogar
+           WHERE tarea_id = $1 AND fecha BETWEEN $2 AND $3 ORDER BY fecha DESC LIMIT 14`,
+          [id, sumarDias(hoy, -13), hoy],
+        )
+        const p = await c.query<{ nivel: PerfilLectura['nivel']; con_ejemplos: boolean; paso_a_paso: boolean }>(
+          'SELECT nivel, con_ejemplos, paso_a_paso FROM perfil_lectura WHERE usuario_id = $1',
+          [actor.id],
+        )
+        const perfil = p.rows[0]
+          ? { nivel: p.rows[0].nivel, conEjemplos: p.rows[0].con_ejemplos, pasoAPaso: p.rows[0].paso_a_paso }
+          : { nivel: PERFIL_INICIAL.nivel, conEjemplos: PERFIL_INICIAL.conEjemplos, pasoAPaso: PERFIL_INICIAL.pasoAPaso }
+        const entrada: EntradaAcompanante = {
+          nino: { inicial: ctx.nino.inicial, edad: ctx.nino.edad },
+          tarea: { titulo: t.titulo, momento: t.momento, proposito: t.proposito, duracionMin: t.duracion_min, materiales: t.materiales, pasos: t.pasos },
+          resultados: res.rows,
+          perfil,
+          pregunta: texto,
+        }
+        return { entrada, ninoId: ctx.nino.id }
+      })
+
+      // Fuera de la transacción: el agente puede tardar unos segundos.
+      const tipo = riesgo(texto)
+      let origen: 'regla' | 'agente' | 'sin_agente' = 'regla'
+      let r: RespuestaAcompanante
+      if (tipo) r = respuestaFija(entrada.nino.inicial, tipo)
+      else {
+        try {
+          r = await acompanante.responder(entrada)
+          origen = 'agente'
+        } catch {
+          r = SIN_AGENTE
+          origen = 'sin_agente'
+        }
+      }
+      await como(actor, (c) =>
+        auditar(c, { actorId: actor.id, accion: 'familia.acompanante', ninoId, recurso: `tarea_hogar:${id}`, detalle: { derivar: r.derivar, origen } }),
+      )
+      return r
+    },
 
     // ---------- Informes en lenguaje claro (B10–B12) ----------
 
@@ -562,6 +642,30 @@ export function crearServicioFamilia(pool: Pool) {
           [ctx.planId, `${yo.rows[0]?.nombre ?? 'La familia'} escribió una duda`, texto],
         )
         await auditar(c, { actorId: actor.id, accion: 'familia.duda', ninoId: ctx.nino.id, detalle: { tema: datos.tema } })
+      }),
+
+    /**
+     * Encuesta breve (1 a 5): cuánto entiende el proceso y cuánta carga le significa. Alimenta los
+     * indicadores de comprensión y carga de administración, que solo ve cifras sumadas (nr_impacto).
+     * Una vez cada 30 días: otra respuesta antes responde 409 ya_decidida.
+     */
+    responderEncuesta: (actor: Actor, datos: { comprension: number; carga: number }) =>
+      como(actor, async (c) => {
+        const ctx = await contexto(c, actor, 'familia.encuesta')
+        for (const campo of ['comprension', 'carga'] as const) {
+          const v = datos[campo]
+          if (!Number.isInteger(v) || v < 1 || v > 5) throw invalido(campo)
+        }
+        // Dos envíos simultáneos (doble toque) no deben dejar dos respuestas.
+        await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`encuesta:${actor.id}:${ctx.nino.id}`])
+        if (await encuestaReciente(c, actor.id, ctx.nino.id)) throw new ApiError('ya_decidida')
+        const r = await c.query<{ respondida_en: Date }>(
+          'INSERT INTO encuesta_familia (nino_id, autor_id, comprension, carga) VALUES ($1, $2, $3, $4) RETURNING respondida_en',
+          [ctx.nino.id, actor.id, datos.comprension, datos.carga],
+        )
+        // Las respuestas no van a la auditoría: solo que se respondió.
+        await auditar(c, { actorId: actor.id, accion: 'familia.encuesta', ninoId: ctx.nino.id })
+        return { respondidaEn: ts(r.rows[0]!.respondida_en)! }
       }),
 
     // ---------- Mi cuenta (B19–B23) ----------

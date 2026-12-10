@@ -16,6 +16,7 @@ export const familia: Servicios<typeof M> = {
   tarea: (id: string) => get<R<'tarea'>>(`${F}/tareas/${seg(id)}`),
   registrarTarea: (id: string, datos: { resultado: ResultadoTarea; observacion?: string; fecha?: string }) =>
     post<R<'registrarTarea'>>(`${F}/tareas/${seg(id)}/registros`, datos),
+  preguntarAcompanante: (id: string, pregunta: string) => post<R<'preguntarAcompanante'>>(`${F}/tareas/${seg(id)}/acompanante`, { pregunta }),
   informe: (id: string) => get<R<'informe'>>(`${F}/informes/${seg(id)}`),
   glosario: () => get<R<'glosario'>>(`${F}/glosario`),
   termino: (id: string) => get<R<'termino'>>(`${F}/glosario/${seg(id)}`),
@@ -25,6 +26,7 @@ export const familia: Servicios<typeof M> = {
   opinarCapsula: (id: string, opinion: OpinionCapsula) => post(`${F}/capsulas/${seg(id)}/opinion`, { opinion }),
   pedirAyudaUrgente: () => post<R<'pedirAyudaUrgente'>>(`${F}/ayuda/urgente`),
   enviarDuda: (datos: { tema: TemaDuda; texto: string }) => post(`${F}/dudas`, datos),
+  responderEncuesta: (datos: { comprension: number; carga: number }) => post<R<'responderEncuesta'>>(`${F}/encuesta`, datos),
   cuenta: () => get<R<'cuenta'>>(`${F}/cuenta`),
   guardarPerfilLectura: (perfil: PerfilLectura) => post(`${F}/perfil-lectura`, perfil),
   permisos: () => get<R<'permisos'>>(`${F}/permisos`),

@@ -13,7 +13,8 @@ import { TextArea } from '@/components/ui/TextField'
 import { useUsuario } from '@/features/auth/useAuth'
 import { cx } from '@/lib/cx'
 import { fmtCorto, fmtDiaLargo, hoyISO } from '@/lib/fechas'
-import { EncabezadoFamilia, ErrorCarga, TerminoBoton } from './comunes'
+import { Acompanante } from './Acompanante'
+import { EncabezadoFamilia, ErrorCarga, TerminoBoton, COLUMNA_ANGOSTA } from './comunes'
 import { useRegistrarTarea, useTarea } from './consultas'
 import { registroTareaSchema } from './esquemas'
 import { guardarPendiente } from './pendientes'
@@ -95,6 +96,8 @@ export function TareaPage() {
           {(data.esDeHoy || data.registroHoy) && (
             <Registro data={data} paso={paso} setPaso={setPaso} />
           )}
+
+          {data.tarea.activa && paso.tipo === 'elegir' && <Acompanante tarea={data.tarea} terapeuta={data.aprobadaPor} />}
         </>
       )}
     </div>
@@ -267,7 +270,7 @@ function Registro({
 function RegistroGuardadoVista({ datos, tarea }: { datos: RegistroGuardado; tarea: DetalleTarea }) {
   const usuario = useUsuario()
   return (
-    <div className="md:max-w-[560px]">
+    <div className={COLUMNA_ANGOSTA}>
       <EncabezadoFamilia back="/familia/tareas" eyebrow="Tarea de hoy" title="Registro guardado" />
       <div className="flex flex-col items-center pt-6 text-center">
         <IconoCirculo tone="success">
