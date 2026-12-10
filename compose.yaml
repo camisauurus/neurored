@@ -2,7 +2,7 @@
 #
 #   docker compose up --build
 #
-# y abrir http://localhost:8080 (clave de todas las cuentas: neurored-demo-2026). Levanta PostgreSQL
+# y abrir http://localhost:8088 (clave de todas las cuentas: neurored-demo-2026). Levanta PostgreSQL
 # con los datos ficticios de la semilla, la API, el servicio de agentes (simulados, sin modelo de
 # lenguaje) y el frontend. SOLO PARA DEMOSTRACIÓN: las claves de abajo son públicas y la base usa
 # el superusuario de PostgreSQL. No usar con datos reales (ver backend/README, "Producción").
@@ -47,8 +47,8 @@ services:
     environment:
       DATABASE_URL: postgres://neurored:${POSTGRES_PASSWORD:-neurored-demo}@db:5432/neurored
       JWT_SECRETO: ${JWT_SECRETO:-demo-jwt-neurored-2026-solo-demostracion-local}
-      FRONTEND_ORIGEN: ${NEURORED_ORIGEN:-http://localhost:8080}
-      APP_URL: ${NEURORED_ORIGEN:-http://localhost:8080}
+      FRONTEND_ORIGEN: ${NEURORED_ORIGEN:-http://localhost:${NEURORED_PUERTO:-8088}}
+      APP_URL: ${NEURORED_ORIGEN:-http://localhost:${NEURORED_PUERTO:-8088}}
       PRODUCCION: 'false'
       SEMBRAR: 'true'
       # Los correos (invitaciones, recuperación) se escriben en `docker compose logs api`.
@@ -64,9 +64,9 @@ services:
     depends_on:
       api: { condition: service_healthy }
     ports:
-      # Solo en esta máquina. Para mostrarlo en la red local, cambiar a "8080:80" y definir
+      # Solo en esta máquina. Para mostrarlo en la red local, quitar "127.0.0.1:" y definir
       # NEURORED_ORIGEN con la dirección que se abrirá en el navegador.
-      - '127.0.0.1:${NEURORED_PUERTO:-8080}:80'
+      - '127.0.0.1:${NEURORED_PUERTO:-8088}:80'
     networks:
       interna:
         ipv4_address: 172.31.250.10
