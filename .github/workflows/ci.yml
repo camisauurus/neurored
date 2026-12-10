@@ -164,13 +164,13 @@ jobs:
         run: docker compose up --build --detach --wait --wait-timeout 300
       - name: El frontend, sus rutas y la API por el mismo origen
         run: |
-          curl -sf http://localhost:8080/ | grep -q '<div id="root">'
-          curl -sf http://localhost:8080/familia/tareas | grep -q '<div id="root">'
-          curl -sf http://localhost:8080/api/salud | grep -q '"ok":true'
+          curl -sf http://localhost:8088/ | grep -q '<div id="root">'
+          curl -sf http://localhost:8088/familia/tareas | grep -q '<div id="root">'
+          curl -sf http://localhost:8088/api/salud | grep -q '"ok":true'
       - name: Contrato frontend ↔ API a través del nginx del contenedor
         working-directory: frontend
         env:
-          NEURORED_API_URL: http://localhost:8080
+          NEURORED_API_URL: http://localhost:8088
         run: npm ci && npx vitest run src/api/http/contrato.node.test.ts
       - name: Volver a levantar no duplica la semilla
         run: |
