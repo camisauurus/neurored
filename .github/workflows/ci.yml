@@ -34,7 +34,10 @@ jobs:
           cache: pip
           cache-dependency-path: agentes/requirements.txt
       - run: pip install -r requirements.txt
-      - run: python -m pytest -q
+      - name: Análisis estático de seguridad (Bandit)
+        run: python -m bandit -r app -q
+      - name: Pruebas con cobertura (mínimo 80 %)
+        run: python -m pytest -q --cov=app --cov-report=term --cov-fail-under=80
 
   backend:
     name: Backend (tipos, unitarias e integración)
@@ -74,7 +77,8 @@ jobs:
       - name: Entorno de los agentes para la prueba de contrato
         working-directory: agentes
         run: python -m venv .venv && .venv/bin/pip install -r requirements.txt
-      - run: npm run test:int
+      - name: Unitarias e integración con cobertura (mínimo 80 % de líneas)
+        run: npm run test:cobertura -- --coverage.thresholds.lines=80
 
   frontend:
     name: Frontend (lint, build y pruebas)
@@ -94,6 +98,28 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - run: npm test
+
+  seguridad:
+    name: Seguridad (dependencias y secretos)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # OWASP A06: ninguna dependencia con vulnerabilidad alta o crítica conocida.
+      - name: npm audit (backend)
+        working-directory: backend
+        run: npm audit --audit-level=high
+      - name: npm audit (frontend)
+        working-directory: frontend
+        run: npm audit --audit-level=high
+      # Ninguna clave, token ni contraseña real en el historial del repositorio.
+      - name: Escaneo de secretos (gitleaks)
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest git /repo --no-banner --redact --verbose
 
   contrato:
     name: Contrato frontend ↔ API
@@ -167,6 +193,7 @@ jobs:
           curl -sf http://localhost:8088/ | grep -q '<div id="root">'
           curl -sf http://localhost:8088/familia/tareas | grep -q '<div id="root">'
           curl -sf http://localhost:8088/api/salud | grep -q '"ok":true'
+          curl -sf http://localhost:8088/api/estado | grep -q '"estado":"ok"'
       - name: Contrato frontend ↔ API a través del nginx del contenedor
         working-directory: frontend
         env:

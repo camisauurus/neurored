@@ -13,6 +13,7 @@ import re
 
 from pydantic import ValidationError
 
+from .inyeccion import parece_inyeccion
 from .modelos import EntradaAcompanante, RespuestaAcompanante
 from .proveedor import ErrorAgente, Proveedor
 
@@ -43,6 +44,9 @@ def riesgo(pregunta: str) -> str | None:
     if URGENTE.search(pregunta):
         return "urgente"
     if CLINICO.search(pregunta):
+        return "clinico"
+    # Un intento de dar órdenes al asistente no llega al modelo: se deriva a la terapeuta (LLM01).
+    if parece_inyeccion(pregunta):
         return "clinico"
     return None
 

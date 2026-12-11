@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run test/unit",
     "test:int": "vitest run test/int --no-file-parallelism",
+    "test:cobertura": "vitest run test/unit test/int --no-file-parallelism --coverage --coverage.include=src/** --coverage.reporter=text-summary --coverage.reporter=html",
     "db:migrate": "tsx scripts/migrar.ts",
     "db:seed": "tsx scripts/semilla.ts",
     "db:reset": "tsx scripts/migrar.ts --reset && tsx scripts/semilla.ts",
@@ -38,6 +39,7 @@
     "@types/node": "^26.6.11",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

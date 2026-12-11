@@ -16,6 +16,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from .inyeccion import parece_inyeccion
 from .modelos import BorradorPropuesta, EntradaAnalista, FuenteCitada, Registro
 from .proveedor import ErrorAgente, Proveedor
 
@@ -48,13 +49,21 @@ def _titulo_registro(r: Registro) -> str:
 
 
 def _registros_permitidos(e: EntradaAnalista) -> list[Registro]:
-    return [r for r in e.registros if TIPO_DE_REGISTRO[r.tipo] in e.tipos]
+    """Registros de los tipos pedidos, sin los que intentan dar órdenes al modelo (LLM01)."""
+    return [r for r in e.registros if TIPO_DE_REGISTRO[r.tipo] in e.tipos and not parece_inyeccion(r.detalle)]
+
+
+def _exigir_pregunta_limpia(e: EntradaAnalista) -> None:
+    if parece_inyeccion(e.pregunta):
+        raise ErrorAgente("pregunta_con_instrucciones")
 
 
 # ---------- Versión simulada (sin modelo de lenguaje; la misma de la demo del frontend) ----------
 
 
 def proponer_simulado(e: EntradaAnalista) -> BorradorPropuesta | None:
+    _exigir_pregunta_limpia(e)
+    registros = _registros_permitidos(e)
     palabras = [p for p in re.split(r"[^\w]+", e.pregunta.lower()) if len(p) > 4]
     estrategia = (
         next((x for x in e.estrategias if any(p in x.titulo.lower() for p in palabras)), None)
@@ -65,7 +74,7 @@ def proponer_simulado(e: EntradaAnalista) -> BorradorPropuesta | None:
         return None
 
     fuentes: list[FuenteCitada] = []
-    sesion = next((r for r in e.registros if r.tipo == "sesion"), None)
+    sesion = next((r for r in registros if r.tipo == "sesion"), None)
     if "sesion" in e.tipos and sesion:
         fuentes.append(FuenteCitada(tipo="sesion", id=sesion.id, titulo=_titulo_registro(sesion), fragmento=primera_oracion(sesion.detalle).lower()))
     if "hogar" in e.tipos and e.hogar:
@@ -74,10 +83,10 @@ def proponer_simulado(e: EntradaAnalista) -> BorradorPropuesta | None:
         fuentes.append(
             FuenteCitada(tipo="hogar", id=ultimo.id, titulo=f"Registro del hogar · {fmt_corto(ultimo.fecha)}", fragmento=f"Funcionó {bien} de {len(e.hogar)} días")
         )
-    aula = next((r for r in e.registros if r.tipo == "observacion_escolar"), None)
+    aula = next((r for r in registros if r.tipo == "observacion_escolar"), None)
     if "escuela" in e.tipos and aula:
         fuentes.append(FuenteCitada(tipo="escuela", id=aula.id, titulo=_titulo_registro(aula), fragmento=aula.detalle))
-    salud = next((r for r in e.registros if r.tipo == "indicacion_salud"), None)
+    salud = next((r for r in registros if r.tipo == "indicacion_salud"), None)
     if "salud" in e.tipos and salud:
         fuentes.append(FuenteCitada(tipo="salud", id=salud.id, titulo=_titulo_registro(salud), fragmento=primera_oracion(salud.detalle)))
     if not fuentes:
@@ -187,6 +196,7 @@ def _mensaje(e: EntradaAnalista, registros: list[Registro]) -> str:
 
 
 async def proponer_con_modelo(e: EntradaAnalista, proveedor: Proveedor, esfuerzo: str) -> BorradorPropuesta | None:
+    _exigir_pregunta_limpia(e)
     registros = _registros_permitidos(e)
     hogar = e.hogar if "hogar" in e.tipos else []
     ids_fuente = [r.id for r in registros] + [h.id for h in hogar]

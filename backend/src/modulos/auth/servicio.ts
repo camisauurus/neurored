@@ -13,8 +13,14 @@ import {
 import { firmarAcceso, firmarPre2Pasos, verificarPre2Pasos } from './tokens.ts'
 import { aDto, usuarioPorEmail, usuarioPorId, type FilaUsuario, type UsuarioDto } from './usuarios.ts'
 
-/** RNF02: bloqueo de 15 minutos tras 5 intentos fallidos (clave o código de 2 pasos). */
+/**
+ * RNF02: bloqueo de 15 minutos tras 5 intentos fallidos (clave o código de 2 pasos) del mismo
+ * correo desde la misma red, o tras 20 del mismo correo desde cualquier red. Así quien conoce un
+ * correo no deja fuera a su dueño desde otra red (DEF-07), pero un ataque repartido igual se frena.
+ * Sin IP conocida rige el umbral de 5 por correo.
+ */
 export const MAX_INTENTOS = 5
+export const MAX_INTENTOS_CORREO = 20
 export const BLOQUEO_MIN = 15
 /** Cierre por 15 minutos de inactividad: la renovación se rechaza si no se usó en ese lapso. */
 export const INACTIVIDAD_MIN = 15
@@ -41,30 +47,34 @@ export interface ServicioAuth {
 }
 
 export function crearServicioAuth(pool: Pool, secretoJwt: string): ServicioAuth {
-  async function bloqueoVigente(c: Cliente, email: string): Promise<string | null> {
-    const r = await c.query<{ creado_en: Date }>(
-      `SELECT creado_en FROM intento_login
-       WHERE email = $1 AND creado_en > now() - make_interval(mins => $2)
-       ORDER BY creado_en DESC LIMIT $3`,
-      [email, BLOQUEO_MIN, MAX_INTENTOS],
-    )
-    if (r.rows.length < MAX_INTENTOS) return null
-    // Bloqueado hasta 15 minutos después del quinto fallo más reciente.
-    const quinto = r.rows[MAX_INTENTOS - 1]!.creado_en
-    return new Date(quinto.getTime() + BLOQUEO_MIN * 60_000).toISOString()
+  async function bloqueoVigente(c: Cliente, email: string, ip: string | null): Promise<string | null> {
+    // Devuelve el fin del bloqueo: 15 minutos después del fallo que alcanzó el umbral.
+    const umbral = async (soloEstaRed: boolean, max: number) => {
+      const r = await c.query<{ creado_en: Date }>(
+        `SELECT creado_en FROM intento_login
+         WHERE email = $1 AND creado_en > now() - make_interval(mins => $2)
+           AND ($4::boolean IS FALSE OR ip IS NOT DISTINCT FROM $5::inet)
+         ORDER BY creado_en DESC LIMIT $3`,
+        [email, BLOQUEO_MIN, max, soloEstaRed && ipOk(ip) !== null, ipOk(ip)],
+      )
+      return r.rows.length < max ? null : r.rows[max - 1]!.creado_en.getTime() + BLOQUEO_MIN * 60_000
+    }
+    const fines = [await umbral(true, MAX_INTENTOS), await umbral(false, MAX_INTENTOS_CORREO)].filter((x): x is number => x !== null)
+    return fines.length ? new Date(Math.max(...fines)).toISOString() : null
   }
 
   async function registrarFallo(c: Cliente, email: string, ip: string | null, usuarioId: string | null, motivo: string) {
     await c.query('INSERT INTO intento_login (email, ip) VALUES ($1, $2)', [email, ipOk(ip)])
     await auditar(c, { actorId: usuarioId, actorTipo: usuarioId ? 'usuario' : 'sistema', accion: 'auth.fallido', detalle: { motivo }, ip })
-    const hasta = await bloqueoVigente(c, email)
+    const hasta = await bloqueoVigente(c, email, ip)
     if (hasta) {
       await auditar(c, { actorId: usuarioId, accion: 'auth.bloqueo', detalle: { hasta }, ip })
       return { bloqueadoHasta: hasta, restantes: 0 }
     }
     const n = await c.query<{ n: string }>(
-      `SELECT count(*) AS n FROM intento_login WHERE email = $1 AND creado_en > now() - make_interval(mins => $2)`,
-      [email, BLOQUEO_MIN],
+      `SELECT count(*) AS n FROM intento_login
+       WHERE email = $1 AND creado_en > now() - make_interval(mins => $2) AND ($3::inet IS NULL OR ip = $3::inet)`,
+      [email, BLOQUEO_MIN, ipOk(ip)],
     )
     return { bloqueadoHasta: null, restantes: MAX_INTENTOS - Number(n.rows[0]!.n) }
   }
@@ -91,7 +101,7 @@ export function crearServicioAuth(pool: Pool, secretoJwt: string): ServicioAuth 
     async iniciarSesion(emailBruto, clave, ip) {
       const email = emailBruto.trim().toLowerCase()
       // Se resuelve en dos pasos: la verificación de la clave (lenta) no mantiene abierta una transacción.
-      const pre = await comoSistema(pool, async (c) => ({ hasta: await bloqueoVigente(c, email), u: await usuarioPorEmail(c, email) }))
+      const pre = await comoSistema(pool, async (c) => ({ hasta: await bloqueoVigente(c, email, ip), u: await usuarioPorEmail(c, email) }))
       if (pre.hasta) throw new ApiError('cuenta_bloqueada', { hasta: pre.hasta })
 
       const ok = await verificarClave(pre.u?.clave_hash ?? (await hashDeRelleno()), clave)
@@ -115,7 +125,7 @@ export function crearServicioAuth(pool: Pool, secretoJwt: string): ServicioAuth 
       return comoSistema(pool, async (c) => {
         const u = await usuarioPorId(c, usuarioId)
         if (!u || !u.activo) throw new ApiError('sesion_expirada')
-        const hasta = await bloqueoVigente(c, u.email)
+        const hasta = await bloqueoVigente(c, u.email, ip)
         if (hasta) throw new ApiError('cuenta_bloqueada', { hasta })
 
         const limpio = codigo.trim()
