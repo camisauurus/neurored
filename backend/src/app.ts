@@ -5,7 +5,8 @@ import rateLimit from '@fastify/rate-limit'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import type { Config } from './config.ts'
-import type { Pool } from './db.ts'
+import { baseResponde, type Pool } from './db.ts'
+import { crearLimitePorUsuario } from './limite-usuario.ts'
 import { ApiError } from './errores.ts'
 import type { Actor } from './modulos/acceso/repositorio.ts'
 import { crearServicioAuth, SESION_MAX_HORAS, type SesionEmitida } from './modulos/auth/servicio.ts'
@@ -138,6 +139,10 @@ export interface OpcionesApp {
   acompanante?: AgenteAcompanante
   /** Correo saliente; por omisión, según CORREO_MODO (consola fuera de producción). */
   correo?: Correo
+  /** Sonda del servicio de agentes para /api/estado; sin ella, los agentes son los simulados. */
+  sondaAgentes?: () => Promise<boolean>
+  /** Propuestas del Analista por minuto y usuario (20 por omisión, OWASP LLM10). */
+  limitePropuestasPorMinuto?: number
 }
 
 export function construirApp(
@@ -180,6 +185,8 @@ export function construirApp(
   const cifrador = crearCifrador(config.CLAVE_CIFRADO ?? CLAVE_DESARROLLO, listaClaves(config.CLAVES_CIFRADO_ANTERIORES))
   const salud = crearServicioSalud(pool, opciones.orquestador ?? orquestadorSimulado, cifrador)
   const terapeuta = crearServicioTerapeuta(pool, opciones.analista ?? analistaSimulado, opciones.traductor ?? traductorSimulado, cifrador)
+
+  const limitePropuestas = crearLimitePorUsuario(opciones.limitePropuestasPorMinuto ?? 20)
 
   void app.register(helmet, {
     contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
@@ -247,7 +254,24 @@ export function construirApp(
 
   const limiteAuth = { config: { rateLimit: { max: opciones.limiteAuthPorMinuto ?? 10, timeWindow: '1 minute' } } }
 
+  // Vida del proceso (healthcheck de Docker): no depende de la base ni de los agentes.
   app.get('/api/salud', async () => ({ ok: true }))
+
+  // Estado de las dependencias para monitoreo: 503 si la base o el servicio de agentes no responden.
+  app.get('/api/estado', async (_req, reply) => {
+    const inicio = performance.now()
+    const [db, agentes] = await Promise.all([
+      baseResponde(pool),
+      opciones.sondaAgentes ? opciones.sondaAgentes() : Promise.resolve(null),
+    ])
+    const ok = db && agentes !== false
+    return reply.status(ok ? 200 : 503).send({
+      estado: ok ? 'ok' : 'degradado',
+      db: db ? 'ok' : 'error',
+      agentes: agentes === null ? 'simulados' : agentes ? 'ok' : 'error',
+      ms: Math.round(performance.now() - inicio),
+    })
+  })
 
   app.post(`${RUTA_AUTH}/ingresar`, limiteAuth, async (req, reply) => {
     const { email, clave } = credenciales.parse(req.body)
@@ -375,9 +399,11 @@ export function construirApp(
     privado.post(`${T}/ninos/:id/sesiones`, async (req, reply) =>
       reply.status(201).send(await terapeuta.registrarSesion(req.actor!, id(req), cuerpoSesion.parse(req.body))),
     )
-    privado.post(`${T}/ninos/:id/propuestas`, async (req, reply) =>
-      reply.status(201).send(await terapeuta.pedirPropuesta(req.actor!, id(req), cuerpoPropuesta.parse(req.body))),
-    )
+    privado.post(`${T}/ninos/:id/propuestas`, async (req, reply) => {
+      const cuerpo = cuerpoPropuesta.parse(req.body)
+      limitePropuestas.consumir(req.actor!.id)
+      return reply.status(201).send(await terapeuta.pedirPropuesta(req.actor!, id(req), cuerpo))
+    })
     privado.get(`${T}/propuestas/:id`, async (req) => terapeuta.propuesta(req.actor!, id(req)))
     privado.post(`${T}/propuestas/:id/aprobar`, async (req) => terapeuta.aprobarPropuesta(req.actor!, id(req)))
     privado.post(`${T}/propuestas/:id/rechazar`, async (req, reply) => {

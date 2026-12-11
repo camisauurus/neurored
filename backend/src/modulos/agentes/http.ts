@@ -25,6 +25,8 @@ export function crearAgentesHttp(o: OpcionesAgentesHttp): {
   traductor: AgenteTraductor
   orquestador: AgenteOrquestador
   acompanante: AgenteAcompanante
+  /** Sonda de /api/estado: el servicio responde a GET /salud (sin clave). Nunca lanza. */
+  sondaAgentes: () => Promise<boolean>
 } {
   const base = o.url.replace(/\/+$/, '')
   const f = o.fetch ?? fetch
@@ -51,6 +53,14 @@ export function crearAgentesHttp(o: OpcionesAgentesHttp): {
   }
 
   return {
+    async sondaAgentes() {
+      try {
+        const r = await f(`${base}/salud`, { signal: AbortSignal.timeout(2_000), redirect: 'error' })
+        return r.ok
+      } catch {
+        return false
+      }
+    },
     analista: {
       async proponer(entrada: EntradaAnalista) {
         const r = await llamar<{ borrador: BorradorPropuesta | null }>('/analista/proponer', entrada)

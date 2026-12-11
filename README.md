@@ -33,10 +33,11 @@ En cada pull request y en cada push a `main`, GitHub Actions (`.github/workflows
 
 | Trabajo | Qué revisa |
 |---|---|
-| Agentes (Python) | `pytest` del servicio de agentes (proveedor simulado) |
-| Backend | `typecheck`, pruebas unitarias e integración contra PostgreSQL 17 (incluye el contrato backend ↔ agentes en Python) |
+| Agentes (Python) | Bandit (análisis estático de seguridad) y `pytest` con cobertura mínima del 80 % (proveedor simulado; incluye las entradas de inyección) |
+| Backend | `typecheck`, pruebas unitarias e integración contra PostgreSQL 17 con cobertura mínima del 80 % de líneas (incluye el contrato backend ↔ agentes en Python) |
+| Seguridad | `npm audit` del backend y del frontend (falla con vulnerabilidades altas o críticas) y gitleaks sobre todo el historial (secretos) |
 | Frontend | `lint`, `build` y pruebas (incluye accesibilidad con axe) |
 | Contrato frontend ↔ API | Levanta la API sobre una base recién sembrada y compara cada respuesta con los datos ficticios de las pantallas |
-| Docker Compose | Construye y levanta los cuatro contenedores, revisa el frontend y la API por el mismo origen, repite el contrato a través del nginx y comprueba que reiniciar no duplica la semilla |
+| Docker Compose | Construye y levanta los cuatro contenedores, revisa el frontend y la API por el mismo origen, repite el contrato a través del nginx y comprueba `/api/estado` y que reiniciar no duplica la semilla |
 
 Solo usa datos ficticios y agentes simulados: no necesita secretos ni modelo de lenguaje.

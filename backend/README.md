@@ -45,6 +45,7 @@ Luego crear las dos bases y apuntar `DATABASE_URL` y `TEST_DATABASE_URL` a `post
 | `npm run dev` | API con recarga automática |
 | `npm test` | Pruebas unitarias (sin base de datos) |
 | `npm run test:int` | Pruebas de integración y PS-01 contra `TEST_DATABASE_URL` (la borra y recrea) |
+| `npm run test:cobertura` | Unitarias e integración juntas con cobertura (resumen en consola y HTML en `coverage/`) |
 | `npm run typecheck` | Revisión de tipos |
 | `npm run db:migrate` / `db:seed` / `db:reset` | Migraciones, datos ficticios, reinicio completo |
 | `npm run db:cifrar` | Cifra las indicaciones de salud guardadas antes de `009_cifrado.sql` y valida sus restricciones (se puede repetir) |
@@ -59,6 +60,8 @@ Los mismos del frontend (`marcela@`, `daniela@`, `rodrigo@`, `soto@`, `admin@neu
 
 | Método y ruta | Quién | Qué hace |
 |---|---|---|
+| `GET /api/salud` | Público | Vida del proceso (healthcheck de Docker): `{ ok: true }`, sin tocar la base |
+| `GET /api/estado` | Público | Estado de las dependencias para monitoreo: `{ estado: ok \| degradado, db, agentes: ok \| error \| simulados, ms }`; `503` si la base o el servicio de agentes no responden (2 s de espera cada uno). No revela versiones ni datos |
 | `POST /api/auth/ingresar` | Todos | Correo y clave. Si el rol pide 2 pasos, deja la cookie `nr_2pasos` (5 min) y responde `requiere2Pasos: true` |
 | `POST /api/auth/verificar` | Todos | Código TOTP o de respaldo. Entrega el token de acceso |
 | `POST /api/auth/renovar` | Todos | Rota la cookie de renovación y entrega un token de acceso nuevo |
@@ -125,14 +128,16 @@ Las respuestas de error tienen un código estable igual al del frontend (`fronte
 ## Seguridad implementada
 
 - **Denegar por defecto, en dos barreras.** El servicio revisa rol + vínculo vigente + consentimiento activo (`src/modulos/acceso/politica.ts`), y la base de datos aplica la misma regla con **Row Level Security** (`db/migraciones/002_seguridad_filas.sql`): cada transacción corre como `neurored_app` con `app.usuario_id`, así que aunque el backend tenga un error no se entregan filas ajenas. Administración nunca ve datos clínicos individuales. Para el docente la base es más estrecha (`005_docente.sql`, políticas `RESTRICTIVE`): solo lee sus observaciones del aula, las orientaciones aprobadas dirigidas a él y sus propios vínculos y consentimientos; nunca sesiones, propuestas, traducciones, alertas ni el resto del plan. Salud tiene la suya (`006_salud.sql`): lee el plan y la evolución pero no los modifica, solo escribe sus propias indicaciones, de las alertas ve solo las de sus indicaciones y no ve propuestas, traducciones, orientaciones, documentos ni consentimientos ajenos. Los textos que escribe la familia en el hogar no salen del servicio de salud (la base aún no restringe esa columna). La familia (`007_familia.sql`) lee el plan sin modificarlo, solo ve informes aprobados y registros marcados como visibles para ella, escribe y corrige solo sus propios registros del hogar, crea solo sus alertas (urgencia, duda, permiso) y nunca ve propuestas, orientaciones, documentos ni alertas del Orquestador; marcar un informe como leído pasa por la función `nr_marcar_informe_leido`.
-- **Identidad (NIST SP 800-63B).** Claves de 12 caracteres o más con Argon2id; 2 pasos obligatorio para terapeutas, salud y administración; bloqueo de 15 minutos tras 5 intentos fallidos (clave o código); mismo error si la cuenta no existe o está desactivada.
+- **Identidad (NIST SP 800-63B).** Claves de 12 caracteres o más con Argon2id; 2 pasos obligatorio para terapeutas, salud y administración; bloqueo de 15 minutos tras 5 intentos fallidos (clave o código) del mismo correo desde la misma red, o tras 20 del mismo correo desde cualquier red: quien conoce un correo no deja fuera a su dueño desde otra red (DEF-07), y un ataque repartido igual se frena. Sin IP conocida rige el umbral de 5 por correo; mismo error si la cuenta no existe o está desactivada.
 - **Sesiones.** Token de acceso de 15 minutos (solo en memoria del frontend) y cookie de renovación `HttpOnly`, `SameSite=Strict`, `Secure` en producción, que rota en cada uso; reutilizar una vieja revoca toda la sesión. 15 minutos sin uso cierran la sesión. Una cuenta desactivada pierde el acceso de inmediato.
 - **Cifrado por campo (AES-256-GCM).** El título y el detalle de cada indicación de salud, que pueden nombrar medicación o diagnósticos, y la copia del texto en la alerta de conflicto se guardan cifrados (`src/modulos/cifrado/cifrado.ts`): `nrc1:` + iv aleatorio, etiqueta y texto cifrado, con el nombre del campo como dato asociado (un valor copiado a otro campo no se descifra). La clave (`CLAVE_CIFRADO`, 32 bytes en base64, `openssl rand -base64 32`) vive solo en el entorno del servidor: un respaldo o una copia de la base no basta para leerlos. Es obligatoria en producción; en desarrollo y pruebas se usa una clave fija, solo para datos ficticios. La base rechaza texto plano en esos campos (`009_cifrado.sql`) y `npm run db:cifrar` cifra lo guardado antes. Los agentes reciben el texto descifrado, como cualquier fuente autorizada. **Rotar la clave:** (1) se genera una nueva, se pone en `CLAVE_CIFRADO` y la actual pasa a `CLAVES_CIFRADO_ANTERIORES` (separadas por comas) y se reinicia la API: desde ahí todo lo nuevo se cifra con la nueva y lo anterior se sigue leyendo (AES-GCM autentica, así que una clave que no corresponde falla en vez de entregar basura); (2) `npm run db:rotar-clave` recifra lo anterior con la nueva en una sola transacción: si algún valor no se descifra con ninguna clave, no cambia nada e informa cuál, sin su contenido; (3) se quita la anterior del entorno y se reinicia. Ojo con los respaldos: los hechos antes de rotar solo se leen con la clave anterior, que se guarda aparte mientras se conserven.
 - **Entradas.** Todo cuerpo y parámetro se valida con Zod; identificadores UUID; tope de 64 KB por petición.
 - **CSRF.** Toda petición que cambia algo debe venir del origen del frontend (`FRONTEND_ORIGEN`).
 - **Errores.** Mensajes genéricos con código de seguimiento; el log no guarda cabeceras de autorización ni cookies.
 - **Auditoría.** Cada ingreso, fallo, bloqueo, cambio de consentimiento y acceso denegado queda en `auditoria`, que es de solo inserción (un disparador rechaza UPDATE y DELETE incluso al dueño).
-- **Límite de peticiones** por IP: 120/min en general y 10/min en autenticación.
+- **Límite de peticiones** por IP: 120/min en general y 10/min en autenticación. Además, por cuenta: 20 propuestas del Agente Analista por minuto (`src/limite-usuario.ts`, OWASP LLM10), para que una persona no gaste el cupo de otra de la misma red.
+- **Sin borrado.** El rol `neurored_app` no tiene `DELETE` (`011_sin_borrado.sql`) salvo en `intento_login` y `codigo_respaldo`, que no son historia clínica: un error del servicio o una inyección SQL no puede borrar planes, registros, vínculos ni consentimientos.
+- **Disponibilidad.** El pool de conexiones maneja su evento `error` (DEF-08): si la base se reinicia o corta una conexión inactiva, la API la descarta y sigue atendiendo.
 
 ## Conexión con el frontend
 
