@@ -6,10 +6,11 @@ import pg from 'pg'
 /**
  * Aplica en orden las migraciones de `db/migraciones` que aún no se aplicaron.
  * `--reset` borra y recrea el esquema (solo para desarrollo y pruebas: se niega en producción).
+ * `hasta` (solo para la prueba de carga) se detiene en esa migración, para medir el antes y el después.
  */
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'db', 'migraciones')
 
-export async function migrar(url: string, opciones: { reset?: boolean; silencioso?: boolean } = {}): Promise<string[]> {
+export async function migrar(url: string, opciones: { reset?: boolean; silencioso?: boolean; hasta?: string } = {}): Promise<string[]> {
   const c = new pg.Client({ connectionString: url })
   await c.connect()
   const log = (m: string) => !opciones.silencioso && console.log(m)
@@ -25,6 +26,7 @@ export async function migrar(url: string, opciones: { reset?: boolean; silencios
     const aplicadas: string[] = []
     for (const f of archivos) {
       if (hechas.has(f)) continue
+      if (opciones.hasta && f > opciones.hasta) break
       const sql = await readFile(path.join(DIR, f), 'utf8')
       await c.query('BEGIN')
       try {
