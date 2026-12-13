@@ -134,3 +134,54 @@ describe('Tabla 12: el rol de la aplicación no borra', () => {
     }
   })
 })
+
+describe('Tabla 13: la seguridad por filas optimizada aplica la misma regla de acceso', () => {
+  it('para cada usuario, los conjuntos visibles coinciden con las funciones por fila de 002', async () => {
+    // Un consentimiento vencido, para que la regla tenga más casos negativos.
+    await pool.query(
+      `UPDATE consentimiento SET vigente_hasta = current_date - 1
+       WHERE id = (SELECT id FROM consentimiento WHERE otorgado_en IS NOT NULL AND revocado_en IS NULL ORDER BY id LIMIT 1)`,
+    )
+    const usuarios = Object.values(s.usuarios)
+    expect(usuarios.length).toBeGreaterThan(4)
+    // Se compara como dueño de las tablas (sin SET ROLE, así RLS no filtra la referencia) y con el
+    // usuario en sesión: solo se contrastan las dos formas de calcular la regla.
+    const c = await pool.connect()
+    try {
+      for (const u of usuarios) {
+        await c.query('BEGIN')
+        await c.query("SELECT set_config('app.usuario_id', $1, true)", [u])
+        const r = await c.query<{ diferencias: number; vinculados: number; planes: number; tareas: number }>(`
+          SELECT
+            (SELECT count(*) FROM (
+               (SELECT id FROM nino WHERE nr_puede_ver_nino(id) EXCEPT SELECT nr_ninos_visibles())
+               UNION ALL (SELECT nr_ninos_visibles() EXCEPT SELECT id FROM nino WHERE nr_puede_ver_nino(id))
+             ) d)::int AS diferencias,
+            (SELECT count(*) FROM (
+               (SELECT id FROM nino WHERE nr_vinculado(id) EXCEPT SELECT nr_ninos_vinculados())
+               UNION ALL (SELECT nr_ninos_vinculados() EXCEPT SELECT id FROM nino WHERE nr_vinculado(id))
+             ) d)::int AS vinculados,
+            (SELECT count(*) FROM (
+               (SELECT p FROM nr_planes_visibles() p EXCEPT SELECT id FROM plan_terapeutico WHERE nr_puede_ver_plan(id))
+               UNION ALL (SELECT id FROM plan_terapeutico WHERE nr_puede_ver_plan(id) EXCEPT SELECT p FROM nr_planes_visibles() p)
+             ) d)::int AS planes,
+            (SELECT count(*) FROM (
+               (SELECT t FROM nr_tareas_visibles() t EXCEPT SELECT id FROM tarea_hogar WHERE nr_puede_ver_tarea(id))
+               UNION ALL (SELECT id FROM tarea_hogar WHERE nr_puede_ver_tarea(id) EXCEPT SELECT t FROM nr_tareas_visibles() t)
+             ) d)::int AS tareas`)
+        await c.query('ROLLBACK')
+        expect(r.rows[0], `usuario ${u}`).toEqual({ diferencias: 0, vinculados: 0, planes: 0, tareas: 0 })
+      }
+    } finally {
+      c.release()
+    }
+  })
+
+  it('las políticas de lectura usan el conjunto calculado una vez, no la función por fila', async () => {
+    const r = await pool.query<{ tablename: string; qual: string }>(
+      `SELECT tablename, qual FROM pg_policies WHERE policyname IN ('propuesta_acceso', 'registro_acceso', 'nino_acceso', 'plan_terapeutico_acceso')`,
+    )
+    expect(r.rows).toHaveLength(4)
+    for (const p of r.rows) expect(p.qual, p.tablename).toMatch(/nr_(planes_visibles|ninos_visibles|ninos_vinculados)\(\)/)
+  })
+})

@@ -50,18 +50,21 @@ export async function usuarioPorId(c: Cliente, id: string): Promise<FilaUsuario 
   return r.rows[0] ?? null
 }
 
+// Se crea una sola vez: construir un Intl.DateTimeFormat por llamada costaba ~0,2 ms de CPU y,
+// en listas largas (bandeja de pendientes), bloqueaba el hilo de Node (prueba de carga, 13-12-2026).
+const FORMATO_CHILE = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'America/Santiago',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+
 /** "AAAA-MM-DDTHH:mm" en hora de Chile, como las fechas del frontend. */
 export function fechaHoraLocal(d: Date): string {
-  const p = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'America/Santiago',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(d)
-  return p.replace(' ', 'T')
+  return FORMATO_CHILE.format(d).replace(' ', 'T')
 }
 
 /** "AAAA-MM-DD" de hoy en Chile. */

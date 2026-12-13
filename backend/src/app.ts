@@ -141,6 +141,8 @@ export interface OpcionesApp {
   correo?: Correo
   /** Sonda del servicio de agentes para /api/estado; sin ella, los agentes son los simulados. */
   sondaAgentes?: () => Promise<boolean>
+  /** Peticiones por minuto e IP en general (120 por omisión). Solo la prueba de carga lo sube. */
+  limiteGeneralPorMinuto?: number
   /** Propuestas del Analista por minuto y usuario (20 por omisión, OWASP LLM10). */
   limitePropuestasPorMinuto?: number
 }
@@ -193,7 +195,7 @@ export function construirApp(
     hsts: config.PRODUCCION,
   })
   void app.register(cookie)
-  void app.register(rateLimit, { max: 120, timeWindow: '1 minute' })
+  void app.register(rateLimit, { max: opciones.limiteGeneralPorMinuto ?? 120, timeWindow: '1 minute' })
 
   const opcionesCookie = (maxAgeS: number) => ({
     httpOnly: true,

@@ -46,6 +46,7 @@ Luego crear las dos bases y apuntar `DATABASE_URL` y `TEST_DATABASE_URL` a `post
 | `npm test` | Pruebas unitarias (sin base de datos) |
 | `npm run test:int` | Pruebas de integración y PS-01 contra `TEST_DATABASE_URL` (la borra y recrea) |
 | `npm run test:cobertura` | Unitarias e integración juntas con cobertura (resumen en consola y HTML en `coverage/`) |
+| `npm run test:carga` | Carga y estrés con autocannon sobre 200 casos ficticios; también mide las consultas con RLS. Borra y recrea `TEST_DATABASE_URL` (o `CARGA_DATABASE_URL`) y guarda la evidencia en `evidencias/carga/` (`--antes`, `--duracion <s>`, `--sin-preparar`) |
 | `npm run typecheck` | Revisión de tipos |
 | `npm run db:migrate` / `db:seed` / `db:reset` | Migraciones, datos ficticios, reinicio completo |
 | `npm run db:cifrar` | Cifra las indicaciones de salud guardadas antes de `009_cifrado.sql` y valida sus restricciones (se puede repetir) |

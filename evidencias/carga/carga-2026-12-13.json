@@ -1,0 +1,155 @@
+{
+  "fecha": "2026-12-13T22:23:07.777Z",
+  "antesDeOptimizar": false,
+  "duracionS": 15,
+  "metaP99Ms": 2000,
+  "volumen": {
+    "casos": 245,
+    "sesiones": 2004,
+    "propuestas": 3801
+  },
+  "consultas": [
+    {
+      "id": "Q1",
+      "nombre": "Lista de niños y niñas del terapeuta",
+      "sql": "SELECT n.id, n.codigo FROM plan_terapeutico p JOIN nino n ON n.id = p.nino_id ORDER BY n.codigo",
+      "ms": 5.93,
+      "filas": 203
+    },
+    {
+      "id": "Q2",
+      "nombre": "Propuestas pendientes",
+      "sql": "SELECT pr.id, pr.titulo FROM propuesta pr WHERE pr.estado = 'pendiente' ORDER BY pr.creada_en DESC",
+      "ms": 5,
+      "filas": 401
+    },
+    {
+      "id": "Q3",
+      "nombre": "Sesiones visibles para el terapeuta",
+      "sql": "SELECT r.id, r.fecha FROM registro r WHERE r.tipo = 'sesion' ORDER BY r.fecha DESC",
+      "ms": 6.61,
+      "filas": 2004
+    },
+    {
+      "id": "Q4",
+      "nombre": "Búsqueda de texto en los registros con permisos",
+      "sql": "SELECT r.id FROM registro r WHERE r.busqueda @@ nr_consulta_amplia('regulación pausas') ORDER BY ts_rank(r.busqueda, nr_consulta_amplia('regulación pausas')) DESC LIMIT 20",
+      "ms": 6.11,
+      "filas": 20
+    }
+  ],
+  "resultados": [
+    {
+      "nombre": "Inicio de la familia",
+      "tipo": "carga",
+      "conexiones": 50,
+      "segundos": 15,
+      "solicitudes": 1855,
+      "porSegundo": 124,
+      "p50": 384,
+      "p90": 463,
+      "p99": 720,
+      "max": 902,
+      "errores": 0,
+      "no2xx": 0,
+      "exito": 100,
+      "cumple": true
+    },
+    {
+      "nombre": "Lista de 203 casos (terapeuta)",
+      "tipo": "carga",
+      "conexiones": 50,
+      "segundos": 15,
+      "solicitudes": 1906,
+      "porSegundo": 127,
+      "p50": 387,
+      "p90": 436,
+      "p99": 577,
+      "max": 708,
+      "errores": 0,
+      "no2xx": 0,
+      "exito": 100,
+      "cumple": true
+    },
+    {
+      "nombre": "Plan vivo con historial",
+      "tipo": "carga",
+      "conexiones": 50,
+      "segundos": 15,
+      "solicitudes": 3828,
+      "porSegundo": 255,
+      "p50": 189,
+      "p90": 211,
+      "p99": 395,
+      "max": 501,
+      "errores": 0,
+      "no2xx": 0,
+      "exito": 100,
+      "cumple": true
+    },
+    {
+      "nombre": "Pendientes del terapeuta",
+      "tipo": "carga",
+      "conexiones": 50,
+      "segundos": 15,
+      "solicitudes": 831,
+      "porSegundo": 55,
+      "p50": 889,
+      "p90": 994,
+      "p99": 1114,
+      "max": 1138,
+      "errores": 0,
+      "no2xx": 0,
+      "exito": 100,
+      "cumple": true
+    },
+    {
+      "nombre": "Mixto (5 perfiles y estado)",
+      "tipo": "carga",
+      "conexiones": 100,
+      "segundos": 15,
+      "solicitudes": 1955,
+      "porSegundo": 130,
+      "p50": 731,
+      "p90": 1396,
+      "p99": 1780,
+      "max": 2044,
+      "errores": 0,
+      "no2xx": 0,
+      "exito": 100,
+      "cumple": true
+    },
+    {
+      "nombre": "Estrés: mixto",
+      "tipo": "estrés",
+      "conexiones": 200,
+      "segundos": 15,
+      "solicitudes": 1680,
+      "porSegundo": 112,
+      "p50": 1612,
+      "p90": 2662,
+      "p99": 3513,
+      "max": 3644,
+      "errores": 0,
+      "no2xx": 0,
+      "exito": 100,
+      "cumple": true
+    },
+    {
+      "nombre": "Límite: mixto",
+      "tipo": "límite",
+      "conexiones": 400,
+      "segundos": 15,
+      "solicitudes": 1194,
+      "porSegundo": 80,
+      "p50": 4109,
+      "p90": 5981,
+      "p99": 6496,
+      "max": 6705,
+      "errores": 0,
+      "no2xx": 144,
+      "exito": 87.9,
+      "cumple": false
+    }
+  ]
+}
