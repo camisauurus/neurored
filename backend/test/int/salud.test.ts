@@ -214,6 +214,7 @@ describe('salud: indicaciones y Agente Orquestador', () => {
       const total = {
         registros: Number((await c.query("SELECT count(*) FROM registro WHERE tipo = 'indicacion_salud'")).rows[0].count),
         alertas: Number((await c.query("SELECT count(*) FROM alerta WHERE conflicto ? 'indicacion'")).rows[0].count),
+        documentos: Number((await c.query('SELECT count(*) FROM documento')).rows[0].count),
       }
       expect(total.registros).toBeGreaterThan(0)
       expect(total.alertas).toBeGreaterThan(0)
@@ -229,7 +230,7 @@ describe('salud: indicaciones y Agente Orquestador', () => {
       expect(await rotarClave(c, rotador, { revisar: true })).toEqual(total)
       expect(await foto()).toEqual(antes)
       expect(await rotarClave(c, rotador)).toEqual(total)
-      expect(await rotarClave(c, rotador)).toEqual({ registros: 0, alertas: 0 })
+      expect(await rotarClave(c, rotador)).toEqual({ registros: 0, alertas: 0, documentos: 0 })
 
       // Ya basta la clave nueva sola; la de desarrollo ya no lee nada.
       const soloNueva = crearCifrador(nueva)

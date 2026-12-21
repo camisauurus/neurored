@@ -53,7 +53,7 @@ import {
 } from '@/features/salud/SaludPages'
 import { AlertaPage, AlertasPage } from '@/features/terapeuta/AlertasPages'
 import { CuentaTerapeutaPage, MisDatosPage, NotificacionesPage, SeguridadPage } from '@/features/terapeuta/CuentaPages'
-import { FichaPage, HistorialPage, NinosPage, RegistrarSesionPage, RegistrosPage } from '@/features/terapeuta/NinosPages'
+import { DocumentosPage, FichaPage, HistorialPage, NinosPage, RegistrarSesionPage, RegistrosPage } from '@/features/terapeuta/NinosPages'
 import { PendientesPage } from '@/features/terapeuta/PendientesPage'
 import { PedirPropuestaPage, PropuestaPage } from '@/features/terapeuta/PropuestaPages'
 import { OrientacionPage, PublicadaPage, TraduccionPage } from '@/features/terapeuta/TraduccionPages'
@@ -128,6 +128,7 @@ export const rutas: RouteObject[] = [
               { path: 'ninos/:id', element: <FichaPage /> },
               { path: 'ninos/:id/registros', element: <RegistrosPage /> },
               { path: 'ninos/:id/historial', element: <HistorialPage /> },
+              { path: 'ninos/:id/documentos', element: <DocumentosPage /> },
               { path: 'ninos/:id/sesion', element: <RegistrarSesionPage /> },
               { path: 'ninos/:id/propuesta', element: <PedirPropuestaPage /> },
               { path: 'propuestas/:id', element: <PropuestaPage /> },

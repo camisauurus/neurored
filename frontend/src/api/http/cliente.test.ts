@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../errors'
 import * as auth from './auth'
-import { alSesionExpirada, fijarToken, get, hayToken, post, usarFetch } from './cliente'
+import { alSesionExpirada, descargarArchivo, fijarToken, get, hayToken, nombreDescarga, post, subirArchivo, usarFetch } from './cliente'
 import { admin } from './admin'
 
 /** Servidor falso: cada ruta responde lo que diga la prueba y se anotan las peticiones. */
@@ -140,5 +140,40 @@ describe('administración y enlaces de la cuenta', () => {
   it('un enlace vencido llega como "enlace_invalido"', async () => {
     servidor({ 'POST /api/auth/enlace': () => json({ error: 'enlace_invalido' }, 410) })
     await expect(auth.revisarEnlace('x'.repeat(43))).rejects.toMatchObject({ codigo: 'desconocido', message: 'enlace_invalido' })
+  })
+
+  it('sube un archivo como cuerpo crudo, con sus cabeceras, y renueva la sesión si expiró', async () => {
+    let intentos = 0
+    const llamadas = servidor({
+      'POST /api/terapeuta/ninos/n1/documentos': () =>
+        ++intentos === 1 ? json({ error: 'sesion_expirada' }, 401) : json({ id: 'd1', titulo: 'Informe' }, 201),
+      'POST /api/auth/renovar': () => json({ accessToken: 'tok-2' }),
+    })
+    fijarToken('tok-1')
+    const pdf = new Blob(['%PDF-1.4'])
+    const r = await subirArchivo<{ id: string }>('/api/terapeuta/ninos/n1/documentos', pdf, 'application/pdf', { 'x-documento-titulo': 'Informe' })
+    expect(r.id).toBe('d1')
+    const ultima = llamadas.at(-1)!
+    const h = ultima.init.headers as Record<string, string>
+    expect(h['content-type']).toBe('application/pdf')
+    expect(h['x-documento-titulo']).toBe('Informe')
+    expect(h.authorization).toBe('Bearer tok-2')
+    expect(ultima.init.body).toBe(pdf)
+  })
+
+  it('descarga un archivo con el nombre de Content-Disposition, y traduce los errores', async () => {
+    servidor({
+      'GET /api/terapeuta/documentos/d1/archivo': () =>
+        new Response('%PDF-1.4', {
+          headers: { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="Evaluaci_n.pdf"; filename*=UTF-8''Evaluaci%C3%B3n.pdf` },
+        }),
+      'GET /api/terapeuta/documentos/d2/archivo': () => json({ error: 'sin_permiso' }, 403),
+    })
+    const r = await descargarArchivo('/api/terapeuta/documentos/d1/archivo')
+    expect(r.nombre).toBe('Evaluación.pdf')
+    expect(await r.archivo.text()).toBe('%PDF-1.4')
+    await expect(descargarArchivo('/api/terapeuta/documentos/d2/archivo')).rejects.toMatchObject({ codigo: 'sin_permiso' })
+    expect(nombreDescarga('attachment; filename="a.pdf"')).toBe('a.pdf')
+    expect(nombreDescarga(null)).toBe('documento.pdf')
   })
 })

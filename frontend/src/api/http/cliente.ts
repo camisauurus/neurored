@@ -54,20 +54,23 @@ function errorDe(estado: number, cuerpo: CuerpoError | null): ApiError {
 
 interface Opciones {
   cuerpo?: unknown
+  /** Cuerpo binario (un archivo) en lugar de JSON, con su tipo y cabeceras propias. */
+  archivo?: { datos: Blob; tipo: string; cabeceras?: Record<string, string> }
   signal?: AbortSignal
   /** No intentar renovar ante un 401 (rutas de autenticación). */
   sinRenovar?: boolean
 }
 
 async function enviar(metodo: 'GET' | 'POST', ruta: string, o: Opciones): Promise<Response> {
-  const headers: Record<string, string> = {}
-  if (o.cuerpo !== undefined) headers['content-type'] = 'application/json'
+  const headers: Record<string, string> = { ...o.archivo?.cabeceras }
+  if (o.archivo) headers['content-type'] = o.archivo.tipo
+  else if (o.cuerpo !== undefined) headers['content-type'] = 'application/json'
   if (token) headers.authorization = `Bearer ${token}`
   try {
     return await fetchImpl(`${BASE}${ruta}`, {
       method: metodo,
       headers,
-      body: o.cuerpo === undefined ? undefined : JSON.stringify(o.cuerpo),
+      body: o.archivo ? o.archivo.datos : o.cuerpo === undefined ? undefined : JSON.stringify(o.cuerpo),
       credentials: 'same-origin',
       signal: o.signal,
     })
@@ -109,7 +112,8 @@ export function renovar(): Promise<boolean> {
   return renovando
 }
 
-export async function peticion<T>(metodo: 'GET' | 'POST', ruta: string, o: Opciones = {}): Promise<T> {
+/** Envía y, si la sesión expiró, renueva una vez y reintenta. Lanza el error de la API si la respuesta no es OK. */
+async function responder(metodo: 'GET' | 'POST', ruta: string, o: Opciones): Promise<Response> {
   let r = await enviar(metodo, ruta, o)
   if (r.status === 401 && !o.sinRenovar) {
     const cuerpo = (await leerJson(r).catch(() => null)) as CuerpoError | null
@@ -121,12 +125,35 @@ export async function peticion<T>(metodo: 'GET' | 'POST', ruta: string, o: Opcio
       throw errorDe(401, cuerpo)
     }
   }
-  const cuerpo = await leerJson(r).catch((e: unknown) => {
-    if (r.ok) throw e
-    return null
-  })
-  if (!r.ok) throw errorDe(r.status, cuerpo as CuerpoError | null)
-  return cuerpo as T
+  if (!r.ok) throw errorDe(r.status, (await leerJson(r).catch(() => null)) as CuerpoError | null)
+  return r
+}
+
+export async function peticion<T>(metodo: 'GET' | 'POST', ruta: string, o: Opciones = {}): Promise<T> {
+  return (await leerJson(await responder(metodo, ruta, o))) as T
+}
+
+/** Sube un archivo como cuerpo crudo; el título y el nombre van en cabeceras (codificados). */
+export const subirArchivo = <T>(ruta: string, datos: Blob, tipo: string, cabeceras: Record<string, string>) =>
+  peticion<T>('POST', ruta, { archivo: { datos, tipo, cabeceras } })
+
+/** Descarga un archivo; devuelve su contenido y el nombre que indica `Content-Disposition`. */
+export async function descargarArchivo(ruta: string): Promise<{ nombre: string; archivo: Blob }> {
+  const r = await responder('GET', ruta, {})
+  return { nombre: nombreDescarga(r.headers.get('content-disposition')), archivo: await r.blob() }
+}
+
+/** Nombre de archivo de `Content-Disposition` (prefiere `filename*` en UTF-8). */
+export function nombreDescarga(cabecera: string | null): string {
+  const utf8 = cabecera?.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
+  if (utf8) {
+    try {
+      return decodeURIComponent(utf8)
+    } catch {
+      // se usa la alternativa
+    }
+  }
+  return cabecera?.match(/filename="([^"]+)"/i)?.[1] ?? 'documento.pdf'
 }
 
 export const get = <T>(ruta: string, signal?: AbortSignal) => peticion<T>('GET', ruta, { signal })

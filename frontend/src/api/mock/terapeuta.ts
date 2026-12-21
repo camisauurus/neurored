@@ -424,6 +424,86 @@ export async function cambiarLimite(ninoId: string, limite: number): Promise<voi
   await latencia(null, 300)
 }
 
+// ---------- Documentos del caso (C21–C23) ----------
+
+export const MAX_DOCUMENTO_BYTES = 10 * 1024 * 1024
+export const MAX_TITULO_DOCUMENTO = 120
+
+export interface Documento {
+  id: string
+  titulo: string
+  /** Nombre del archivo, siempre con extensión .pdf. */
+  nombre: string
+  /** Bytes. */
+  tamano: number
+  subidoEn: string
+  autor: string
+}
+
+export interface DatosDocumento {
+  titulo: string
+  nombre: string
+  archivo: Blob
+}
+
+/** Motivos de rechazo de un archivo; la API los entrega en `detalle.motivo` con el código `datos_invalidos`. */
+export type MotivoDocumento = 'titulo' | 'vacio' | 'muy_grande' | 'no_es_pdf' | 'pdf_incompleto' | 'pdf_activo'
+
+/** El contenido de los PDF de la demo: solo en memoria (no cabe en localStorage); se pierde al recargar. */
+const archivosDemo = new Map<string, Blob>()
+
+const rechazo = (motivo: MotivoDocumento) => new ApiError('desconocido', 'datos_invalidos', { codigo: 'datos_invalidos', motivo })
+
+export async function documentos(ninoId: string): Promise<{ nino: Nino; documentos: Documento[] }> {
+  const { usuario: yo } = contexto()
+  const nino = ninoPermitido(yo.id, ninoId)
+  const lista = (leer().documentos ?? [])
+    .filter((d) => d.ninoId === ninoId)
+    .reverse() // lo más nuevo primero también dentro del mismo minuto
+    .sort((a, b) => b.subidoEn.localeCompare(a.subidoEn))
+    .map((d): Documento => ({ id: d.id, titulo: d.titulo, nombre: d.nombre, tamano: d.tamano, subidoEn: d.subidoEn, autor: d.autor }))
+  return latencia({ nino, documentos: lista })
+}
+
+/** Subir un informe en PDF (máx. 10 MB). La API además rechaza los PDF con contenido activo. */
+export async function subirDocumento(ninoId: string, datos: DatosDocumento): Promise<Documento> {
+  const { usuario: yo } = contexto()
+  ninoPermitido(yo.id, ninoId)
+  const titulo = datos.titulo.replace(/\s+/g, ' ').trim()
+  if (!titulo || titulo.length > MAX_TITULO_DOCUMENTO) throw rechazo('titulo')
+  if (datos.archivo.size === 0) throw rechazo('vacio')
+  if (datos.archivo.size > MAX_DOCUMENTO_BYTES) throw rechazo('muy_grande')
+  const firma = new TextDecoder().decode(await datos.archivo.slice(0, 5).arrayBuffer())
+  if (firma !== '%PDF-') throw rechazo('no_es_pdf')
+  exigirConexion()
+  const base = (datos.nombre.split(/[\\/]/).pop() ?? '').replace(/\.pdf$/i, '').trim()
+  const doc: Documento = {
+    id: `doc-${Date.now()}-${archivosDemo.size}`,
+    titulo,
+    nombre: `${base || 'documento'}.pdf`,
+    tamano: datos.archivo.size,
+    subidoEn: ahoraISO(),
+    autor: yo.nombreCorto,
+  }
+  archivosDemo.set(doc.id, datos.archivo)
+  escribir((db) => {
+    ;(db.documentos ??= []).push({ ...doc, ninoId })
+    evento(db, ninoId, yo.nombre, 'Subió un documento', `PDF de ${Math.max(1, Math.round(doc.tamano / 1024))} KB.`)
+  })
+  return latencia(doc, 600)
+}
+
+export async function descargarDocumento(id: string): Promise<{ nombre: string; archivo: Blob }> {
+  const { usuario: yo } = contexto()
+  const doc = (leer().documentos ?? []).find((d) => d.id === id)
+  if (!doc) throw new ApiError('sin_permiso')
+  ninoPermitido(yo.id, doc.ninoId)
+  const archivo = archivosDemo.get(id)
+  // Tras recargar la página la demo ya no tiene el contenido.
+  if (!archivo) throw new ApiError('no_encontrado')
+  return latencia({ nombre: doc.nombre, archivo })
+}
+
 // ---------- Registrar sesión (C07–C08) ----------
 
 export interface DatosSesion {

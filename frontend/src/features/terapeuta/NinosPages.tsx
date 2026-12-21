@@ -1,8 +1,9 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { ChevronRight, Search } from 'lucide-react'
-import type { Ficha, ItemRegistro } from '@/api/client'
-import { MAX_RESPUESTA_SESION } from '@/api/client'
+import { ChevronRight, Download, FileText, Search } from 'lucide-react'
+import type { Documento, Ficha, ItemRegistro, MotivoDocumento } from '@/api/client'
+import { api, MAX_DOCUMENTO_BYTES, MAX_RESPUESTA_SESION, MAX_TITULO_DOCUMENTO } from '@/api/client'
+import { ApiError } from '@/api/errors'
 import { DISCIPLINAS } from '@/api/disciplinas'
 import type { Disciplina } from '@/api/types'
 import { CORREO_FUNDACION } from '@/app/contacto'
@@ -25,7 +26,7 @@ import { useUsuario } from '@/features/auth/useAuth'
 import { cx } from '@/lib/cx'
 import { fmtCorto, fmtCuando, fmtHora, hoyISO } from '@/lib/fechas'
 import { EncabezadoTerapeuta, TituloSeccion } from './comunes'
-import { useCambiarLimite, useFicha, useHistorial, useNinos, useRegistrarSesion, useRegistros } from './consultas'
+import { useCambiarLimite, useDocumentos, useFicha, useHistorial, useNinos, useRegistrarSesion, useRegistros, useSubirDocumento } from './consultas'
 import { sesionSchema } from './esquemas'
 import { edad, gas, RESULTADO_CORTO } from './textos'
 
@@ -119,7 +120,7 @@ function useNinoId() {
 }
 
 /** Encabezado y pestañas comunes de la ficha. */
-function CabeceraFicha({ ficha, pestana, acciones }: { ficha?: Ficha; pestana: 'plan' | 'registros' | 'historial'; acciones?: ReactNode }) {
+function CabeceraFicha({ ficha, pestana, acciones }: { ficha?: Ficha; pestana: 'plan' | 'registros' | 'historial' | 'documentos'; acciones?: ReactNode }) {
   const id = useNinoId()
   const actualizado = pestana === 'plan' && ficha?.actualizado ? ` · actualizado ${fmtCuando(ficha.actualizado)}` : ''
   return (
@@ -136,6 +137,7 @@ function CabeceraFicha({ ficha, pestana, acciones }: { ficha?: Ficha; pestana: '
             { to: `/terapeuta/ninos/${id}`, label: 'Plan', end: true },
             { to: `/terapeuta/ninos/${id}/registros`, label: 'Registros' },
             { to: `/terapeuta/ninos/${id}/historial`, label: 'Historial' },
+            { to: `/terapeuta/ninos/${id}/documentos`, label: 'Documentos' },
           ]}
         />
         {acciones}
@@ -419,6 +421,189 @@ export function HistorialPage() {
           <p className="mt-6 text-[14px] leading-[1.45] text-muted">Cada cambio queda registrado con autor y fecha (auditoría).</p>
         </>
       )}
+    </div>
+  )
+}
+
+// ---------- Documentos del caso (C21–C23) ----------
+
+const MENSAJE_RECHAZO: Record<MotivoDocumento, string> = {
+  titulo: 'Escriba un título para el documento.',
+  vacio: 'El archivo está vacío.',
+  muy_grande: 'El archivo supera los 10 MB.',
+  no_es_pdf: 'Solo se pueden subir archivos PDF.',
+  pdf_incompleto: 'El PDF parece dañado o incompleto. Vuelva a guardarlo e intente de nuevo.',
+  pdf_activo: 'Este PDF tiene contenido activo (código o archivos incrustados) y no se puede subir. Imprímalo como PDF y súbalo de nuevo.',
+}
+
+/** Motivo de un rechazo de la API o de la demo, si lo hay. */
+function motivoRechazo(e: unknown): MotivoDocumento | null {
+  const m = e instanceof ApiError ? e.detalle?.motivo : undefined
+  return typeof m === 'string' && m in MENSAJE_RECHAZO ? (m as MotivoDocumento) : null
+}
+
+function fmtTamano(bytes: number): string {
+  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} MB`
+}
+
+/** Entrega al navegador un archivo descargado (enlace temporal a un blob; la CSP permite `blob:`). */
+function guardarArchivo(nombre: string, archivo: Blob) {
+  const url = URL.createObjectURL(archivo)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = nombre
+  document.body.append(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+/** C21–C23 — Documentos del caso: subir informes en PDF (cifrados en el servidor), verlos y descargarlos. */
+export function DocumentosPage() {
+  const id = useNinoId()
+  const { data: ficha } = useFicha(id)
+  const { data, isPending, error, refetch } = useDocumentos(id)
+  const subir = useSubirDocumento(id)
+  // Cambiar la clave vacía el selector de archivo después de subir.
+  const [claveArchivo, setClaveArchivo] = useState(0)
+  const [titulo, setTitulo] = useState('')
+  const [archivo, setArchivo] = useState<File | null>(null)
+  const [errores, setErrores] = useState<{ titulo?: string; archivo?: string; general?: string }>({})
+  const [aviso, setAviso] = useState<string | null>(null)
+  const [descargando, setDescargando] = useState<string | null>(null)
+  const [errorDescarga, setErrorDescarga] = useState<string | null>(null)
+  const cerrarAviso = useCallback(() => setAviso(null), [])
+
+  function elegir(f: File | null) {
+    setArchivo(f)
+    setErrores({})
+    if (f && !titulo.trim()) setTitulo(f.name.replace(/\.pdf$/i, '').slice(0, MAX_TITULO_DOCUMENTO))
+  }
+
+  async function enviar(e: FormEvent) {
+    e.preventDefault()
+    const t = titulo.trim()
+    const nuevos: typeof errores = {}
+    if (!t) nuevos.titulo = MENSAJE_RECHAZO.titulo
+    if (!archivo) nuevos.archivo = 'Elija un archivo PDF.'
+    else if (!/\.pdf$/i.test(archivo.name) && archivo.type !== 'application/pdf') nuevos.archivo = MENSAJE_RECHAZO.no_es_pdf
+    else if (archivo.size > MAX_DOCUMENTO_BYTES) nuevos.archivo = MENSAJE_RECHAZO.muy_grande
+    setErrores(nuevos)
+    if (Object.keys(nuevos).length || !archivo) return
+    try {
+      await subir.mutateAsync({ titulo: t, nombre: archivo.name, archivo })
+      setTitulo('')
+      setArchivo(null)
+      setClaveArchivo((n) => n + 1)
+      setAviso('Documento subido')
+    } catch (err) {
+      const motivo = motivoRechazo(err)
+      if (motivo === 'titulo') setErrores({ titulo: MENSAJE_RECHAZO.titulo })
+      else if (motivo) setErrores({ archivo: MENSAJE_RECHAZO[motivo] })
+      else
+        setErrores({
+          general:
+            err instanceof ApiError && err.codigo === 'sin_permiso'
+              ? 'No tiene permiso para subir documentos de este niño o niña.'
+              : 'No pudimos subir el documento. Revise su conexión e intente de nuevo.',
+        })
+    }
+  }
+
+  async function descargar(d: Documento) {
+    setErrorDescarga(null)
+    setDescargando(d.id)
+    try {
+      const r = await api.terapeuta.descargarDocumento(d.id)
+      guardarArchivo(r.nombre, r.archivo)
+    } catch (err) {
+      setErrorDescarga(
+        err instanceof ApiError && err.codigo === 'no_encontrado'
+          ? 'El archivo ya no está disponible en esta demostración (se pierde al recargar la página).'
+          : 'No pudimos descargar el documento. Intente de nuevo.',
+      )
+    } finally {
+      setDescargando(null)
+    }
+  }
+
+  return (
+    <div className="md:max-w-[720px]">
+      <CabeceraFicha ficha={ficha} pestana="documentos" />
+      <Card className="mb-6">
+        <h3 className="mb-1 text-[16px] font-bold">Subir documento</h3>
+        <p className="mb-4 text-[14px] leading-[1.45] text-muted">
+          Informes de evaluación, de la escuela o de salud, en PDF de hasta 10 MB. Se guardan cifrados y solo los ve el equipo terapéutico
+          con consentimiento de la familia.
+        </p>
+        <form onSubmit={enviar} noValidate className="flex flex-col gap-4">
+          <TextField
+            label="Archivo PDF"
+            name="archivo"
+            type="file"
+            accept="application/pdf,.pdf"
+            key={claveArchivo}
+            onChange={(e) => elegir(e.currentTarget.files?.[0] ?? null)}
+            error={errores.archivo}
+            hint={archivo ? `${archivo.name} · ${fmtTamano(archivo.size)}` : undefined}
+            className="py-3 file:mr-3 file:rounded-full file:border-0 file:bg-primary-soft file:px-4 file:py-1 file:font-bold file:text-primary-strong"
+          />
+          <TextField
+            label="Título"
+            name="titulo"
+            value={titulo}
+            maxLength={MAX_TITULO_DOCUMENTO}
+            onChange={(e) => setTitulo(e.currentTarget.value)}
+            error={errores.titulo}
+            hint="Por ejemplo: Informe de evaluación fonoaudiológica, marzo"
+          />
+          {errores.general && <Aviso tono="error">{errores.general}</Aviso>}
+          <Button type="submit" block disabled={subir.isPending}>
+            {subir.isPending ? 'Subiendo…' : 'Subir documento'}
+          </Button>
+        </form>
+      </Card>
+
+      <TituloSeccion>Documentos del caso</TituloSeccion>
+      {errorDescarga && (
+        <Aviso tono="error" className="mb-3">
+          {errorDescarga}
+        </Aviso>
+      )}
+      {isPending ? (
+        <SkeletonCards lineas={[2, 2]} />
+      ) : error ? (
+        <ErrorCarga error={error} reintentar={refetch} />
+      ) : data.documentos.length === 0 ? (
+        <EmptyState title="Sin documentos">Aún no se han subido documentos de este niño o niña.</EmptyState>
+      ) : (
+        <ul className="flex flex-col gap-3">
+          {data.documentos.map((d) => (
+            <li key={d.id}>
+              <Card className="flex items-center gap-3">
+                <FileText aria-hidden className="size-6 shrink-0 text-primary" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[15px] font-bold">{d.titulo}</p>
+                  <p className="truncate text-[13px] text-muted">
+                    {d.nombre} · {fmtTamano(d.tamano)} · {fmtCorto(d.subidoEn)} {fmtHora(d.subidoEn)} · {d.autor}
+                  </p>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="md"
+                  onClick={() => descargar(d)}
+                  disabled={descargando === d.id}
+                  aria-label={`Descargar ${d.titulo}`}
+                >
+                  <Download aria-hidden className="size-4" />
+                  {descargando === d.id ? 'Descargando…' : 'Descargar'}
+                </Button>
+              </Card>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Toast mensaje={aviso} onCerrar={cerrarAviso} />
     </div>
   )
 }

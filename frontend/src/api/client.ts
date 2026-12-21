@@ -56,22 +56,25 @@ export { MAX_PREGUNTA_ACOMPANANTE, MIN_PREGUNTA_ACOMPANANTE } from './mock/acomp
 export type { DerivarAcompanante, RespuestaAcompanante } from './mock/acompanante'
 export type {
   AccionAlerta,
+  DatosDocumento,
   DatosSesion,
   DetalleAlerta,
   DetalleTraduccion,
+  Documento,
   FilaAlerta,
   FilaNino,
   Ficha,
   ItemActividad,
   ItemPendiente,
   ItemRegistro,
+  MotivoDocumento,
   Notificaciones,
   Publicacion,
   ResumenPendientes,
   TipoFuente,
   TipoPendiente,
 } from './mock/terapeuta'
-export { MAX_PREGUNTA, MAX_RESPUESTA_SESION, MOTIVOS_RECHAZO } from './mock/terapeuta'
+export { MAX_DOCUMENTO_BYTES, MAX_PREGUNTA, MAX_RESPUESTA_SESION, MAX_TITULO_DOCUMENTO, MOTIVOS_RECHAZO } from './mock/terapeuta'
 export type {
   DatosObservacion,
   DetalleEstudiante,

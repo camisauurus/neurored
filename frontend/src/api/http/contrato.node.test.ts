@@ -189,6 +189,7 @@ describe.skipIf(!API)('contrato con la API real', () => {
       ['registros', terapeuta.registros, mockTerapeuta.registros],
       ['historial', terapeuta.historial, mockTerapeuta.historial],
       ['fuentes', terapeuta.fuentesDisponibles, mockTerapeuta.fuentesDisponibles],
+      ['documentos', terapeuta.documentos, mockTerapeuta.documentos],
     ] as [string, (id: string) => Promise<unknown>, (id: string) => Promise<unknown>][]) {
       d.push(...(await comparar(yo, () => f(real), () => m(fict))).diferencias.map((x) => `${nombre}${x}`))
     }
