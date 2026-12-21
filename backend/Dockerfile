@@ -5,6 +5,8 @@ COPY package.json package-lock.json ./
 # tsx (devDependencies) ejecuta el TypeScript directamente, como `npm start`.
 RUN npm ci && npm cache clean --force
 COPY . .
+# Documentos subidos (PDF cifrados): carpeta del usuario de la API; en compose.yaml es un volumen.
+RUN mkdir -p /app/storage/documentos && chown -R node:node /app/storage
 USER node
 ENV HOST=0.0.0.0 PORT=3001
 EXPOSE 3001

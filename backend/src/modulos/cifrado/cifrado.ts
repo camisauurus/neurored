@@ -14,12 +14,18 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
  * `CLAVES_CIFRADO_ANTERIORES`. Desde ese momento todo lo nuevo se cifra con la nueva y lo antiguo se
  * sigue leyendo (AES-GCM autentica: una clave que no corresponde falla, nunca entrega basura).
  * Después `npm run db:rotar-clave` recifra lo antiguo con la nueva y la anterior se puede retirar.
+ *
+ * Los documentos subidos (PDF) se cifran completos con `cifrarBytes`: `NRA1` + iv | etiqueta | datos,
+ * con el id del documento como dato asociado, así un archivo no se puede cambiar por el de otra fila.
  */
 
 export const PREFIJO = 'nrc1:'
 
 /** Campos cifrados. Cada uno es el dato asociado de su cifrado. */
-export type Campo = 'registro.titulo' | 'registro.detalle' | 'alerta.indicacion'
+export type Campo = 'registro.titulo' | 'registro.detalle' | 'alerta.indicacion' | 'documento.titulo' | 'documento.nombre'
+
+/** Cabecera del formato de los archivos cifrados (versión 1). */
+export const CABECERA_ARCHIVO = Buffer.from('NRA1')
 
 /**
  * Clave solo para desarrollo y pruebas (datos ficticios). En producción `CLAVE_CIFRADO` es
@@ -34,6 +40,12 @@ export interface Cifrador {
   descifrar(valor: string, campo: Campo): string
   /** Si el valor está cifrado con la clave actual (si no, hay que recifrarlo al rotar). */
   conClaveActual(valor: string, campo: Campo): boolean
+  /** Cifra un archivo completo; `asociado` (p. ej. `documento:<id>`) lo ata a su fila. */
+  cifrarBytes(datos: Buffer, asociado: string): Buffer
+  /** Descifra un archivo con la clave actual o una anterior. Lanza si fue alterado o el dato asociado no corresponde. */
+  descifrarBytes(datos: Buffer, asociado: string): Buffer
+  /** Si el archivo está cifrado con la clave actual. */
+  bytesConClaveActual(datos: Buffer, asociado: string): boolean
 }
 
 export const estaCifrado = (valor: string) => valor.startsWith(PREFIJO)
@@ -58,6 +70,14 @@ function descifrarCon(clave: Buffer, valor: string, campo: Campo): string {
   d.setAAD(Buffer.from(campo))
   d.setAuthTag(datos.subarray(12, 28))
   return Buffer.concat([d.update(datos.subarray(28)), d.final()]).toString('utf8')
+}
+
+function descifrarBytesCon(clave: Buffer, datos: Buffer, asociado: string): Buffer {
+  if (datos.length < 32 || !datos.subarray(0, 4).equals(CABECERA_ARCHIVO)) throw new Error('archivo cifrado inválido')
+  const d = createDecipheriv('aes-256-gcm', clave, datos.subarray(4, 16))
+  d.setAAD(Buffer.from(asociado))
+  d.setAuthTag(datos.subarray(16, 32))
+  return Buffer.concat([d.update(datos.subarray(32)), d.final()])
 }
 
 export function crearCifrador(claveBase64: string, anteriores: string[] = []): Cifrador {
@@ -93,6 +113,34 @@ export function crearCifrador(claveBase64: string, anteriores: string[] = []): C
     conClaveActual(valor, campo) {
       try {
         descifrarCon(clave, valor, campo)
+        return true
+      } catch {
+        return false
+      }
+    },
+
+    cifrarBytes(datos, asociado) {
+      const iv = randomBytes(12)
+      const c = createCipheriv('aes-256-gcm', clave, iv)
+      c.setAAD(Buffer.from(asociado))
+      const cuerpo = Buffer.concat([c.update(datos), c.final()])
+      return Buffer.concat([CABECERA_ARCHIVO, iv, c.getAuthTag(), cuerpo])
+    },
+
+    descifrarBytes(datos, asociado) {
+      for (const k of [clave, ...viejas]) {
+        try {
+          return descifrarBytesCon(k, datos, asociado)
+        } catch {
+          // probar la siguiente
+        }
+      }
+      throw new Error('archivo cifrado inválido o alterado')
+    },
+
+    bytesConClaveActual(datos, asociado) {
+      try {
+        descifrarBytesCon(clave, datos, asociado)
         return true
       } catch {
         return false

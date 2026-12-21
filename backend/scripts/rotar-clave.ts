@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import pg from 'pg'
 import { estaCifrado, type Campo, type Cifrador } from '../src/modulos/cifrado/cifrado.ts'
+import { almacenDisco, type Almacen } from '../src/modulos/documentos/almacen.ts'
 import { cifradorDelEntorno } from './cifrar-existentes.ts'
 
 /**
@@ -12,13 +13,23 @@ import { cifradorDelEntorno } from './cifrar-existentes.ts'
  * pendientes, la clave anterior se puede quitar del entorno.
  *
  * Con `revisar` solo cuenta lo pendiente, sin escribir.
+ *
+ * Los documentos subidos se recifran también: el título y el nombre en la base y el archivo en
+ * `DOCUMENTOS_DIR` (se reescribe completo con la clave nueva). El archivo se escribe antes de confirmar;
+ * si la transacción falla, queda con la clave nueva, que se sigue leyendo porque ambas claves están en
+ * el entorno hasta terminar.
  */
 export interface ResultadoRotacion {
   registros: number
   alertas: number
+  documentos: number
 }
 
-export async function rotarClave(c: pg.ClientBase, cifrador: Cifrador, opciones: { revisar?: boolean } = {}): Promise<ResultadoRotacion> {
+export async function rotarClave(
+  c: pg.ClientBase,
+  cifrador: Cifrador,
+  opciones: { revisar?: boolean; almacen?: Almacen } = {},
+): Promise<ResultadoRotacion> {
   /** El valor con la clave actual, o null si ya lo está. Lanza si ninguna clave lo descifra. */
   const recifrar = (valor: string, campo: Campo, id: string): string | null => {
     if (!estaCifrado(valor)) return cifrador.cifrar(valor, campo) // texto plano anterior a db:cifrar
@@ -58,8 +69,36 @@ export async function rotarClave(c: pg.ClientBase, cifrador: Cifrador, opciones:
         await c.query("UPDATE alerta SET conflicto = jsonb_set(conflicto, '{indicacion}', to_jsonb($2::text)) WHERE id = $1", [a.id, indicacion])
     }
 
+    let documentos = 0
+    const docs = await c.query<{ id: string; ruta_objeto: string; titulo: string; nombre: string }>(
+      "SELECT id, ruta_objeto, metadatos->>'titulo' AS titulo, metadatos->>'nombre' AS nombre FROM documento FOR UPDATE",
+    )
+    for (const d of docs.rows) {
+      const titulo = recifrar(d.titulo, 'documento.titulo', d.id)
+      const nombre = recifrar(d.nombre, 'documento.nombre', d.id)
+      let archivo: Buffer | null = null
+      if (opciones.almacen) {
+        const actual = await opciones.almacen.leer(d.ruta_objeto)
+        if (!cifrador.bytesConClaveActual(actual, `documento:${d.id}`)) {
+          try {
+            archivo = cifrador.cifrarBytes(cifrador.descifrarBytes(actual, `documento:${d.id}`), `documento:${d.id}`)
+          } catch {
+            throw new Error(`archivo del documento ${d.id}: no se descifra con ninguna clave. Revise CLAVES_CIFRADO_ANTERIORES; no se cambió nada.`)
+          }
+        }
+      }
+      if (titulo === null && nombre === null && archivo === null) continue
+      documentos++
+      if (opciones.revisar) continue
+      if (archivo) await opciones.almacen!.guardar(d.ruta_objeto, archivo)
+      await c.query(
+        `UPDATE documento SET metadatos = metadatos || jsonb_build_object('titulo', $2::text, 'nombre', $3::text) WHERE id = $1`,
+        [d.id, titulo ?? d.titulo, nombre ?? d.nombre],
+      )
+    }
+
     await c.query(opciones.revisar ? 'ROLLBACK' : 'COMMIT')
-    return { registros, alertas }
+    return { registros, alertas, documentos }
   } catch (e) {
     await c.query('ROLLBACK')
     throw e
@@ -74,11 +113,12 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   const c = new pg.Client({ connectionString: url })
   await c.connect()
   try {
-    const n = await rotarClave(c, cifradorDelEntorno(), { revisar })
+    const almacen = almacenDisco(process.env.DOCUMENTOS_DIR ?? './storage/documentos')
+    const n = await rotarClave(c, cifradorDelEntorno(), { revisar, almacen })
     console.log(
       revisar
-        ? `Con una clave anterior: ${n.registros} indicaciones de salud y ${n.alertas} alertas (no se cambió nada).`
-        : `Recifrados con la clave actual: ${n.registros} indicaciones de salud y ${n.alertas} alertas.` +
+        ? `Con una clave anterior: ${n.registros} indicaciones de salud, ${n.alertas} alertas y ${n.documentos} documentos (no se cambió nada).`
+        : `Recifrados con la clave actual: ${n.registros} indicaciones de salud, ${n.alertas} alertas y ${n.documentos} documentos.` +
             (process.env.CLAVES_CIFRADO_ANTERIORES ? ' Ya puede quitar CLAVES_CIFRADO_ANTERIORES del entorno.' : ''),
     )
   } catch (e) {

@@ -40,6 +40,9 @@ import { CLAVE_DESARROLLO, crearCifrador, listaClaves } from './modulos/cifrado/
 import { acompananteSimulado, MAX_PREGUNTA as MAX_PREGUNTA_FAMILIA, type AgenteAcompanante } from './modulos/agentes/acompanante.ts'
 import { crearServicioSalud, MAX_INDICACION, PERIODOS, TIPOS_INDICACION } from './modulos/salud/servicio.ts'
 import { crearServicioTerapeuta, MAX_PREGUNTA, MAX_RESPUESTA_SESION, MOTIVOS_RECHAZO, type MotivoRechazo } from './modulos/terapeuta/servicio.ts'
+import { almacenDisco, type Almacen } from './modulos/documentos/almacen.ts'
+import { disposicionDescarga, MAX_DOCUMENTO_BYTES } from './modulos/documentos/archivo.ts'
+import { crearServicioDocumentos } from './modulos/documentos/servicio.ts'
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -126,6 +129,16 @@ const cuerpoEnlace = z.object({ token: tokenEnlace })
 const cuerpoClave = z.object({ token: tokenEnlace, clave: z.string().max(CLAVE_MAX) })
 const cuerpoActivar2Pasos = z.object({ enrolamiento: z.string().min(20).max(2000), codigo: z.string().trim().regex(/^\d{6}$/) })
 
+/** Título y nombre del documento llegan en cabeceras (el cuerpo es el PDF), codificados con encodeURIComponent. */
+function cabeceraTexto(valor: string | string[] | undefined): string {
+  if (typeof valor !== 'string' || valor.length > 1000) return ''
+  try {
+    return decodeURIComponent(valor)
+  } catch {
+    return ''
+  }
+}
+
 export interface OpcionesApp {
   /** Peticiones por minuto e IP a las rutas de autenticación (10 por omisión). */
   limiteAuthPorMinuto?: number
@@ -145,13 +158,27 @@ export interface OpcionesApp {
   limiteGeneralPorMinuto?: number
   /** Propuestas del Analista por minuto y usuario (20 por omisión, OWASP LLM10). */
   limitePropuestasPorMinuto?: number
+  /** Documentos subidos por minuto y usuario (10 por omisión). */
+  limiteDocumentosPorMinuto?: number
+  /** Dónde se guardan los documentos cifrados; por omisión, la carpeta `DOCUMENTOS_DIR`. Las pruebas usan memoria. */
+  almacenDocumentos?: Almacen
 }
 
 export function construirApp(
   config: Pick<Config, 'JWT_SECRETO' | 'FRONTEND_ORIGEN' | 'PRODUCCION'> & Partial<
     Pick<
       Config,
-      'APP_URL' | 'CORREO_MODO' | 'CLAVE_CIFRADO' | 'CLAVES_CIFRADO_ANTERIORES' | 'PROXY_CONFIABLE' | 'SMTP_HOST' | 'SMTP_PUERTO' | 'SMTP_USUARIO' | 'SMTP_CLAVE' | 'CORREO_REMITENTE'
+      | 'APP_URL'
+      | 'CORREO_MODO'
+      | 'CLAVE_CIFRADO'
+      | 'CLAVES_CIFRADO_ANTERIORES'
+      | 'PROXY_CONFIABLE'
+      | 'SMTP_HOST'
+      | 'SMTP_PUERTO'
+      | 'SMTP_USUARIO'
+      | 'SMTP_CLAVE'
+      | 'CORREO_REMITENTE'
+      | 'DOCUMENTOS_DIR'
     >
   >,
   pool: Pool,
@@ -187,8 +214,10 @@ export function construirApp(
   const cifrador = crearCifrador(config.CLAVE_CIFRADO ?? CLAVE_DESARROLLO, listaClaves(config.CLAVES_CIFRADO_ANTERIORES))
   const salud = crearServicioSalud(pool, opciones.orquestador ?? orquestadorSimulado, cifrador)
   const terapeuta = crearServicioTerapeuta(pool, opciones.analista ?? analistaSimulado, opciones.traductor ?? traductorSimulado, cifrador)
+  const documentos = crearServicioDocumentos(pool, cifrador, opciones.almacenDocumentos ?? almacenDisco(config.DOCUMENTOS_DIR ?? './storage/documentos'))
 
   const limitePropuestas = crearLimitePorUsuario(opciones.limitePropuestasPorMinuto ?? 20)
+  const limiteDocumentos = crearLimitePorUsuario(opciones.limiteDocumentosPorMinuto ?? 10)
 
   void app.register(helmet, {
     contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
@@ -220,6 +249,7 @@ export function construirApp(
     }
     const e = error as { statusCode?: number }
     if (e.statusCode === 429) return reply.status(429).send({ error: 'demasiadas_solicitudes', seguimiento: req.id })
+    if (e.statusCode === 413) return reply.status(400).send({ error: 'datos_invalidos', detalle: { motivo: 'muy_grande' }, seguimiento: req.id })
     if (e.statusCode && e.statusCode < 500) return reply.status(e.statusCode).send({ error: 'datos_invalidos', seguimiento: req.id })
     req.log.error({ err: error }, 'error no controlado')
     return reply.status(500).send({ error: 'desconocido', seguimiento: req.id })
@@ -440,6 +470,28 @@ export function construirApp(
     privado.post(`${T}/alertas/:id/resolver`, async (req, reply) => {
       await terapeuta.resolverAlerta(req.actor!, id(req), cuerpoAlerta.parse(req.body).accion)
       return reply.status(204).send()
+    })
+
+    // C21–C23 · Documentos del caso: PDF cifrado; el cuerpo es el archivo y el título va en una cabecera.
+    privado.addContentTypeParser('application/pdf', { parseAs: 'buffer', bodyLimit: MAX_DOCUMENTO_BYTES }, (_req, cuerpo, listo) => listo(null, cuerpo))
+    privado.get(`${T}/ninos/:id/documentos`, async (req) => documentos.listar(req.actor!, id(req)))
+    privado.post(
+      `${T}/ninos/:id/documentos`,
+      { bodyLimit: MAX_DOCUMENTO_BYTES },
+      async (req, reply) => {
+        if (!Buffer.isBuffer(req.body)) throw new ApiError('datos_invalidos', { motivo: 'no_es_pdf' })
+        limiteDocumentos.consumir(req.actor!.id)
+        const datos = { titulo: cabeceraTexto(req.headers['x-documento-titulo']), nombre: cabeceraTexto(req.headers['x-documento-nombre']), contenido: req.body }
+        return reply.status(201).send(await documentos.subir(req.actor!, id(req), datos))
+      },
+    )
+    privado.get(`${T}/documentos/:id/archivo`, async (req, reply) => {
+      const d = await documentos.descargar(req.actor!, id(req))
+      return reply
+        .header('content-type', 'application/pdf')
+        .header('content-disposition', disposicionDescarga(d.nombre))
+        .header('cache-control', 'no-store')
+        .send(d.contenido)
     })
 
     privado.get(`${T}/cuenta`, async (req) => terapeuta.cuenta(req.actor!))

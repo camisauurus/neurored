@@ -1,6 +1,6 @@
 import type * as M from '../mock/terapeuta'
 import type { MotivoRechazo, Nino, Propuesta, Registro } from '../types'
-import { get, post, seg } from './cliente'
+import { descargarArchivo, get, post, seg, subirArchivo } from './cliente'
 
 /** Servicios de la terapeuta (C01–C20) sobre `/api/terapeuta`. Mismas firmas que `../mock/terapeuta`. */
 
@@ -32,5 +32,12 @@ export const otraVersionOrientacion = (id: string) => post(`${T}/orientaciones/$
 export const alertas = () => get<R<typeof M.alertas>>(`${T}/alertas`)
 export const alerta = (id: string) => get<M.DetalleAlerta>(`${T}/alertas/${seg(id)}`)
 export const resolverAlerta = (id: string, accion: M.AccionAlerta) => post(`${T}/alertas/${seg(id)}/resolver`, { accion })
+export const documentos = (ninoId: string) => get<R<typeof M.documentos>>(`${T}/ninos/${seg(ninoId)}/documentos`)
+export const subirDocumento = (ninoId: string, datos: M.DatosDocumento) =>
+  subirArchivo<M.Documento>(`${T}/ninos/${seg(ninoId)}/documentos`, datos.archivo, 'application/pdf', {
+    'x-documento-titulo': encodeURIComponent(datos.titulo),
+    'x-documento-nombre': encodeURIComponent(datos.nombre),
+  })
+export const descargarDocumento = (id: string) => descargarArchivo(`${T}/documentos/${seg(id)}/archivo`)
 export const cuenta = () => get<R<typeof M.cuenta>>(`${T}/cuenta`)
 export const guardarNotificaciones = (n: M.Notificaciones) => post(`${T}/notificaciones`, n)

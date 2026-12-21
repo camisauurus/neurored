@@ -57,6 +57,8 @@ services:
       AGENTES_CLAVE: *agentes-clave
       # Solo el nginx del frontend agrega X-Forwarded-For (IP fija en la red interna).
       PROXY_CONFIABLE: 172.31.250.10
+    volumes:
+      - documentos:/app/storage/documentos
     networks: [interna]
 
   web:
@@ -73,6 +75,7 @@ services:
 
 volumes:
   datos:
+  documentos:
 
 networks:
   interna:

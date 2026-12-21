@@ -1,5 +1,15 @@
 import { hoyISO, sumarDias } from '@/lib/fechas'
 import type { Alerta, Duda, OpinionCapsula, PerfilLectura, Usuario } from '../types'
+
+export interface DocumentoGuardado {
+  id: string
+  ninoId: string
+  titulo: string
+  nombre: string
+  tamano: number
+  subidoEn: string
+  autor: string
+}
 import * as fixtures from './fixtures'
 import { capsulas, glosario, perfilLecturaInicial, semillaFamilia } from './fixturesFamilia'
 import { semillaTerapeuta } from './fixturesTerapeuta'
@@ -56,6 +66,8 @@ function semilla() {
     opinionesCapsula: {} as Record<string, Record<string, OpinionCapsula>>,
     perfilesLectura: { 'u-cuidadora-marcela': structuredClone(perfilLecturaInicial) } as Record<string, PerfilLectura>,
     alertas: ter.alertas as Alerta[],
+    /** Documentos del caso (C21–C23): solo los datos; el archivo vive en memoria (`terapeuta.ts`). */
+    documentos: [] as DocumentoGuardado[],
     dudas: [] as Duda[],
     /** Encuesta breve de comprensión y carga (1 a 5) de cada persona cuidadora. */
     encuestas: [] as { autorId: string; ninoId: string; comprension: number; carga: number; respondidaEn: string }[],

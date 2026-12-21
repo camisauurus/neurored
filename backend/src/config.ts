@@ -47,6 +47,8 @@ const esquema = z.object({
   // Clave del cifrado por campo de los datos de salud (32 bytes en base64). Obligatoria en producción;
   // en desarrollo se usa la clave fija de `cifrado.ts`, solo para datos ficticios.
   CLAVE_CIFRADO: z.string().refine(claveValida, 'CLAVE_CIFRADO debe ser de 32 bytes en base64 (openssl rand -base64 32)').optional(),
+  /** Carpeta de los documentos subidos (PDF cifrados). Debe ir en los respaldos junto con la base. */
+  DOCUMENTOS_DIR: z.string().min(1).default('./storage/documentos'),
   /** Claves anteriores, separadas por comas: solo para leer lo cifrado antes de rotar. */
   CLAVES_CIFRADO_ANTERIORES: z
     .string()
