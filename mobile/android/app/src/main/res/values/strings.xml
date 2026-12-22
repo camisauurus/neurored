@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">NeuroRed</string>
+    <string name="title_activity_main">NeuroRed</string>
+    <string name="package_name">cl.inacap.neurored</string>
+    <string name="custom_url_scheme">cl.inacap.neurored</string>
+</resources>
