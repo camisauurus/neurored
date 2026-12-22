@@ -1,0 +1,26 @@
+{
+  "appId": "cl.inacap.neurored",
+  "appName": "NeuroRed",
+  "webDir": "www",
+  "server": {
+    "url": "https://neurored.bot.cd/ingresar",
+    "allowNavigation": ["neurored.bot.cd"],
+    "errorPath": "sin-conexion.html"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1200,
+      "backgroundColor": "#F3F5F9",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "backgroundColor": "#F3F5F9",
+      "style": "LIGHT",
+      "overlaysWebView": false
+    }
+  }
+}
